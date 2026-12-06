@@ -99,7 +99,11 @@ jobs:
             else
               echo "🔄 Updating existing repository..."
               git fetch origin
-              git reset --hard origin/develop
+              # This workflow only triggers on pushes to production, but was
+              # resetting to origin/develop — a different, stale branch — so
+              # every "successful" deploy was actually serving old code
+              # regardless of what was pushed here.
+              git reset --hard origin/production
             fi
 
             # Virtual environment
