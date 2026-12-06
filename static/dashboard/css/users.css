@@ -242,7 +242,12 @@
     z-index: 2000; /* above all page content */
 }
 
-.modal-backdrop {
+/* Scoped to this page's own custom modals (.modal-premium) only — a bare
+   .modal-backdrop selector here was also hijacking Bootstrap's own
+   dynamically-injected backdrop for the shared logout modal in base.html,
+   painting it (z-index 1990) above that modal's dialog (~1055) and
+   hiding it behind a solid overlay. */
+.modal-premium .modal-backdrop {
     position: fixed;
     top: 0; left: 0; right: 0; bottom: 0;
     background: rgba(0,0,0,0.5);
