@@ -70,6 +70,12 @@ jobs:
             mkdir -p $APP_DIR
             cd $APP_DIR
 
+            # Git refuses to operate on a repo it doesn't own (CVE-2022-24765
+            # safe.directory check) — the deploy dir's owner doesn't always
+            # match the SSH session's effective user, so whitelist it here
+            # rather than relying on a one-off manual server fix.
+            git config --global --add safe.directory "$APP_DIR"
+
             # Clone or update repo
             if [ ! -d ".git" ]; then
               echo "📥 First-time setup (preserving .env)..."
