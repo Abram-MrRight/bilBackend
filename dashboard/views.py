@@ -876,7 +876,15 @@ def admin_analytics(request):
 @csrf_protect
 @login_required(login_url='admin_login')
 def users_list(request):
-    users_queryset = User.objects.all().order_by('-id')
+    # Org admin manages client/staff accounts only — never superuser/
+    # terminator-created accounts (even one with role=client, if it's also
+    # a superuser), and never their own account.
+    users_queryset = (
+        User.objects.filter(role__in=['client', 'staff'])
+        .exclude(is_superuser=True)
+        .exclude(id=request.user.id)
+        .order_by('-id')
+    )
     
     # Pagination
     paginator = Paginator(users_queryset, 10)  # 10 users per page
@@ -952,7 +960,15 @@ def delete_user(request, pk):
                     'success': False,
                     'message': 'You cannot delete your own account!'
                 }, status=400)
-            
+
+            # Superuser/orgAdmin accounts are off-limits here even by direct
+            # URL — they're hidden from the list for the same reason.
+            if user.is_superuser or user.role == 'orgAdmin':
+                return JsonResponse({
+                    'success': False,
+                    'message': 'This account cannot be deleted from here.'
+                }, status=403)
+
             # Delete the user
             user.delete()
             
@@ -980,8 +996,16 @@ def delete_user(request, pk):
 
 @csrf_protect
 @login_required(login_url='admin_login')
-def edit_user(request, pk): 
+def edit_user(request, pk):
     user = get_object_or_404(User, id=pk)
+
+    # Same accounts hidden from the Users list are off-limits to edit here
+    # too — otherwise they'd just be reachable by guessing/visiting the URL.
+    if user.is_superuser or user.role == 'orgAdmin' or user.id == request.user.id:
+        if request.GET.get('modal') == '1' or request.headers.get('X-Requested-With') == 'XMLHttpRequest':
+            return JsonResponse({'success': False, 'message': 'This account cannot be edited from here.'}, status=403)
+        messages.error(request, 'This account cannot be edited from here.')
+        return redirect('users')
 
     if request.method == 'POST':
         form = UserEditForm(request.POST, request.FILES, instance=user)
@@ -1031,9 +1055,15 @@ def search_users(request):
     """Return filtered users as JSON"""
     query = request.GET.get('q', '').strip()
     role_filter = request.GET.get('role', '').strip()
-    
-    users = User.objects.all()
-    
+
+    # Same scope as users_list — never leak superuser/orgAdmin accounts or
+    # the viewer's own account through the search box either.
+    users = (
+        User.objects.filter(role__in=['client', 'staff'])
+        .exclude(is_superuser=True)
+        .exclude(id=request.user.id)
+    )
+
     if query:
         users = users.filter(fullname__icontains=query)  # search by name
     if role_filter:
