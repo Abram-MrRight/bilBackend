@@ -30,6 +30,18 @@ DEBUG = env.bool('DEBUG', default=False)
 # ALLOWED_HOSTS - Use environment variable or default
 ALLOWED_HOSTS = [host.strip() for host in env("ALLOWED_HOSTS", default="").split(",") if host.strip()]
 
+# CSRF_TRUSTED_ORIGINS must include scheme (e.g. https://bil.atong-abraham.site).
+# Required in production for POST requests (like dashboard login) to pass
+# Django's Origin check instead of failing with "CSRF verification failed".
+CSRF_TRUSTED_ORIGINS = [origin.strip() for origin in env("CSRF_TRUSTED_ORIGINS", default="").split(",") if origin.strip()]
+
+# The site sits behind Cloudflare, which terminates HTTPS and forwards to
+# the origin over plain HTTP by default. Without this, request.is_secure()
+# returns False, so Django compares the browser's "https://" Origin header
+# against its own (wrongly-computed) "http://" origin and rejects every
+# unsafe request — this is what was causing the CSRF failures in production.
+SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
+
 # Extra security for production (only if DEBUG=False)
 if not DEBUG:
     # Session security
