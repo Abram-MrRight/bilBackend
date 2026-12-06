@@ -1,11 +1,14 @@
 from django.urls import path
+from rest_framework_simplejwt.views import TokenRefreshView
 from . import views
 
 urlpatterns = [
     path('auth/register/', views.register, name='register'),
     path('auth/login/', views.login, name='login'),
+    path('auth/login/otp/confirm/', views.confirm_login_otp, name='confirm_login_otp'),
     path('auth/logout/', views.logout, name='logout'),
     path('auth/profile/', views.profile, name='profile'),
+    path('auth/token/refresh/', TokenRefreshView.as_view(), name='token_refresh'),
 
     path('users/', views.list_users, name='list_users'),
     path('users/<int:user_id>/', views.get_user, name='get_user'),
@@ -32,6 +35,8 @@ urlpatterns = [
     path("password-reset/request/",views. request_password_reset, name="password-reset-request"),
     path("password-reset/confirm/", views.confirm_password_reset, name="password-reset-confirm"),
     path("reset-password/", views.ResetPasswordView.as_view(), name="reset-password"),
+    path("password-reset/otp/request/", views.request_password_reset_otp, name="password-reset-otp-request"),
+    path("password-reset/otp/confirm/", views.confirm_password_reset_otp, name="password-reset-otp-confirm"),
     path('get_whatsapp_contact/', views.get_whatsapp_contact, name='get_whatsapp_contact_detail'),
 
     path('transactions/', views.get_user_transactions, name='user-transactions'),

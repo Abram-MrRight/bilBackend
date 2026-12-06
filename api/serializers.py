@@ -15,15 +15,20 @@ class UserSerializer(serializers.ModelSerializer):
 
 class RegisterSerializer(serializers.ModelSerializer):
     password = serializers.CharField(write_only=True)
+    fullname = serializers.CharField(required=False, allow_blank=True)
 
     class Meta:
         model = User
         fields = ['fullname', 'email', 'phone_number', 'password', 'location']
 
     def create(self, validated_data):
+        # fullname/phone_number/location can be added later from Profile —
+        # default fullname to the email's local part so the NOT NULL column
+        # is satisfied without requiring it from the signup form.
+        fullname = validated_data.get('fullname') or validated_data['email'].split('@')[0]
         user = User.objects.create_user(
             email=validated_data['email'],
-            fullname=validated_data['fullname'],
+            fullname=fullname,
             password=validated_data['password'],
             phone_number=validated_data.get('phone_number'),
             location=validated_data.get('location'),
@@ -35,17 +40,17 @@ class RegisterSerializer(serializers.ModelSerializer):
 # Login Serializer
 
 class LoginSerializer(serializers.Serializer):
-    phone_number = serializers.CharField()
+    email = serializers.EmailField()
     password = serializers.CharField(write_only=True)
 
     def validate(self, data):
-        phone_number = data.get('phone_number', '').lstrip('+')  # remove +
+        email = data.get('email', '').strip().lower()
         password = data.get('password')
 
         try:
-            user = User.objects.get(phone_number=phone_number)
+            user = User.objects.get(email=email)
         except User.DoesNotExist:
-            raise serializers.ValidationError("Phone number not found")
+            raise serializers.ValidationError("Email not found")
 
         if not user.check_password(password):
             raise serializers.ValidationError("Incorrect password")
@@ -65,8 +70,8 @@ class UserUpdateSerializer(serializers.ModelSerializer):
     def update(self, instance, validated_data):
         request_user = self.context['request'].user
 
-        # Only super_admin can change role
-        if 'role' in validated_data and request_user.role != 'super_admin':
+        # Only orgAdmin can change role
+        if 'role' in validated_data and request_user.role != 'orgAdmin':
             validated_data.pop('role')
 
         # Handle profile image upload
@@ -79,24 +84,54 @@ class UserUpdateSerializer(serializers.ModelSerializer):
 class ProofSerializer(serializers.ModelSerializer):
     user = serializers.StringRelatedField(read_only=True)
     user_id = serializers.IntegerField(source='user.id', read_only=True)
-    
+    sender_phone = serializers.SerializerMethodField()
+    sender_email = serializers.SerializerMethodField()
+    charge_amount = serializers.SerializerMethodField()
+    net_amount = serializers.SerializerMethodField()
+
     # Add this so the API can accept country_id on POST
     country_id = serializers.PrimaryKeyRelatedField(
         queryset=Country.objects.all(),
         write_only=True,
         source='country'  # maps country_id to the country foreign key
     )
-    
+
     # Optional: for GET, serialize country as nested object
     country = serializers.StringRelatedField(read_only=True)
 
     class Meta:
         model = Proof
         fields = [
-            'id', 'user', 'user_id', 'image', 'sender_name', 'receiver_name','receiver_email',
-            'receiver_contact', 'amount', 'currency', 'country', 'country_id', 
+            'id', 'user', 'user_id', 'sender_phone', 'sender_email', 'image', 'sender_name',
+            'receiver_name', 'receiver_email', 'receiver_contact', 'amount', 'currency',
+            'charge_amount', 'net_amount', 'country', 'country_id',
             'status', 'status_note', 'notes', 'created_at', 'updated_at'
         ]
+
+    def get_sender_phone(self, obj):
+        return obj.user.phone_number if obj.user else None
+
+    def get_sender_email(self, obj):
+        return obj.user.email if obj.user else None
+
+    def _charge_rule(self, obj):
+        return (
+            ChargeRule.objects
+            .filter(currency__code__iexact=str(obj.currency).strip())
+            .order_by('id')
+            .first()
+        )
+
+    def get_charge_amount(self, obj):
+        rule = self._charge_rule(obj)
+        return str(rule.calculate_charge(obj.amount)) if rule else None
+
+    def get_net_amount(self, obj):
+        rule = self._charge_rule(obj)
+        if not rule:
+            return None
+        charge = rule.calculate_charge(obj.amount)
+        return str(max(obj.amount - charge, 0))
 
 class ProofStatusUpdateSerializer(serializers.ModelSerializer):
     

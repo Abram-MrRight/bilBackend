@@ -8,9 +8,9 @@
         <h5 class="mb-0">{{ title }}</h5>
     </div>
     <div class="card-body">
-        <form method="post" enctype="multipart/form-data">
+        <form method="post" enctype="multipart/form-data" id="userForm">
             {% csrf_token %}
-            
+
             {% for field in form %}
             <div class="mb-3">
                 <label for="{{ field.id_for_label }}" class="form-label">{{ field.label }}</label>
@@ -20,9 +20,11 @@
                 {% endif %}
             </div>
             {% endfor %}
-            
-            <button type="submit" class="btn btn-success">
-                <i class="bi bi-check-circle"></i> Save
+
+            <button type="submit" class="btn btn-success" id="userFormSubmitBtn">
+                <i class="bi bi-check-circle" id="userFormSubmitIcon"></i>
+                <span id="userFormSubmitText">Save</span>
+                <span id="userFormSubmitSpinner" class="spinner-border spinner-border-sm text-danger" role="status" aria-hidden="true" style="display:none; margin-left: 6px;"></span>
             </button>
             <a href="{% url 'users' %}" class="btn btn-secondary">
                 <i class="bi bi-x-circle"></i> Cancel
@@ -30,4 +32,13 @@
         </form>
     </div>
 </div>
+<script>
+    document.getElementById('userForm').addEventListener('submit', function () {
+        const btn = document.getElementById('userFormSubmitBtn');
+        document.getElementById('userFormSubmitIcon').style.display = 'none';
+        document.getElementById('userFormSubmitText').textContent = 'Saving...';
+        document.getElementById('userFormSubmitSpinner').style.display = 'inline-block';
+        btn.disabled = true;
+    });
+</script>
 {% endblock %}

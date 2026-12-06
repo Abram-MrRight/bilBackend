@@ -1,10 +1,11 @@
 import os
+import logging
 from pyexpat.errors import messages
 import uuid
 from django.http import JsonResponse
 from django.contrib.auth.decorators import login_required
 from django.db.models import Count
-from api.models import Agent, Announcement, ChargeRule, CompanyInfo, Country, Currency, ExchangeRate, Proof, Transaction, UploadProofStep, User, WhatsAppContact
+from api.models import Agent, Announcement, ChargeRule, CompanyInfo, Country, Currency, ExchangeRate, OTP, Proof, Transaction, UploadProofStep, User, WhatsAppContact
 from datetime import datetime, timedelta
 from django.utils import timezone
 from django.views.decorators.csrf import csrf_exempt
@@ -16,7 +17,7 @@ from django.contrib.auth import logout
 from django.http import HttpResponseBadRequest
 from django.template.loader import render_to_string
 from django.db.models import Count, Sum, Avg, Q, F, DecimalField
-from django.db.models.functions import Coalesce
+from django.db.models.functions import Coalesce, TruncDate, TruncMonth
 from django.core.paginator import Paginator, EmptyPage, PageNotAnInteger
 # views.py
 from django.shortcuts import render, get_object_or_404, redirect
@@ -24,7 +25,10 @@ from django.apps import apps
 from django.forms import modelform_factory
 from django.contrib import messages
 from datetime import datetime
-from api.utils import convert_currency
+from api.utils import convert_currency, generate_otp_code
+from django.core.mail import send_mail
+
+logger = logging.getLogger(__name__)
 from dashboard.forms import AgentForm, AnnouncementForm, ChargeRuleForm, CompanyInfoForm, CountryForm, CurrencyForm, ProfileForm, UploadProofStepForm, UserDetailForm, UserEditForm, UserRegistrationForm, WhatsAppContactForm
 # views.py
 import datetime
@@ -259,48 +263,34 @@ def analytics_dashboard(request):
     )
 
     # PER-CURRENCY STATISTICS
+    # Previously ran up to 6 separate queries (5 aggregates + a .count(), plus
+    # convert_currency's own query) for EVERY currency in the table, even
+    # ones with zero transactions. Now a single grouped aggregate covers all
+    # currencies that actually appear, and only the (small, bounded) exchange
+    # rate lookup still runs once per distinct currency.
     currency_stats = []
+    currencies_by_code = {c.code: c for c in Currency.objects.all()}
 
-    # Only calculate currency conversion when a base currency exists
     if base_currency:
-        for currency in Currency.objects.all():
+        currency_rows = transactions.values('original_currency').annotate(
+            total_original=Coalesce(Sum('original_amount'), Decimal('0.00'), output_field=DecimalField()),
+            total_charge=Coalesce(Sum('charge_amount'), Decimal('0.00'), output_field=DecimalField()),
+            total_base=Coalesce(Sum('ugx_equivalent'), Decimal('0.00'), output_field=DecimalField()),
+            avg_amount=Coalesce(Avg('original_amount'), Decimal('0.00'), output_field=DecimalField()),
+            avg_charge=Coalesce(Avg('charge_amount'), Decimal('0.00'), output_field=DecimalField()),
+            count=Count('id'),
+        )
 
-            txs = transactions.filter(
-                original_currency=currency
-            )
-
-            if not txs.exists():
+        for row in currency_rows:
+            currency = currencies_by_code.get(row['original_currency'])
+            if currency is None:
                 continue
 
-            total_original = Decimal(str(
-                txs.aggregate(
-                    total=Sum('original_amount')
-                )['total'] or 0
-            ))
-
-            total_charge = Decimal(str(
-                txs.aggregate(
-                    total=Sum('charge_amount')
-                )['total'] or 0
-            ))
-
-            total_base = Decimal(str(
-                txs.aggregate(
-                    total=Sum('ugx_equivalent')
-                )['total'] or 0
-            ))
-
-            avg_amount = Decimal(str(
-                txs.aggregate(
-                    avg=Avg('original_amount')
-                )['avg'] or 0
-            ))
-
-            avg_charge = Decimal(str(
-                txs.aggregate(
-                    avg=Avg('charge_amount')
-                )['avg'] or 0
-            ))
+            total_original = row['total_original']
+            total_charge = row['total_charge']
+            total_base = row['total_base']
+            avg_amount = row['avg_amount']
+            avg_charge = row['avg_charge']
 
             charge_rate = (
                 (total_charge / total_original) * Decimal('100')
@@ -333,7 +323,7 @@ def analytics_dashboard(request):
                 'currency': currency.code,
                 'currency_name': currency.name,
                 'symbol': currency.symbol,
-                'count': txs.count(),
+                'count': row['count'],
                 'total_amount': float(total_original),
                 'total_charge': float(total_charge),
                 'total_net': float(
@@ -362,17 +352,22 @@ def analytics_dashboard(request):
     ).order_by('-total_amount')[:5]
 
     # TRANSACTION TREND - LAST 7 DAYS
+    # One grouped query instead of 7 separate per-day aggregates.
     trend_data = []
+    trend_start = (now - timedelta(days=6)).date()
+    trend_rows = (
+        transactions.filter(confirmed_at__date__gte=trend_start)
+        .annotate(day=TruncDate('confirmed_at'))
+        .values('day')
+        .annotate(total=Sum('ugx_equivalent'))
+    )
+    trend_by_day = {row['day']: row['total'] or Decimal('0') for row in trend_rows}
 
     for i in range(6, -1, -1):
 
         day = now - timedelta(days=i)
 
-        day_total = transactions.filter(
-            confirmed_at__date=day.date()
-        ).aggregate(
-            total=Sum('ugx_equivalent')
-        )['total'] or Decimal('0')
+        day_total = trend_by_day.get(day.date(), Decimal('0'))
 
         trend_data.append({
             'date': day.strftime('%a'),
@@ -438,7 +433,7 @@ def analytics_dashboard(request):
             'created_at'
         ),
 
-        'all_currencies': Currency.objects.all(),
+        'all_currencies': list(currencies_by_code.values()),
 
         'avg_amount': avg_amount,
         'avg_charge': avg_charge,
@@ -689,7 +684,7 @@ def exchange_rate_add(request):
 @login_required(login_url='admin_login')
 def admin_dashboard(request):
     # Main totals
-    total_staff = User.objects.filter(role='admin').count()
+    total_staff = User.objects.filter(role='staff').count()
     total_clients = User.objects.filter(role='client').count()
     total_proofs = Proof.objects.count()
     total_transactions = Transaction.objects.count()
@@ -705,34 +700,49 @@ def admin_dashboard(request):
         .order_by('-transactions_count')[:5]
     )
 
+    # Chart data below used to run one COUNT query per day/month (7 + 30 + 12
+    # = 49 round trips on every dashboard load). Each range is now fetched
+    # with a single grouped query and the gaps filled in Python instead.
+    def _counts_by_day(start_date, end_date):
+        rows = (
+            Proof.objects.filter(created_at__date__gte=start_date, created_at__date__lte=end_date)
+            .annotate(day=TruncDate('created_at'))
+            .values('day')
+            .annotate(count=Count('id'))
+        )
+        return {row['day']: row['count'] for row in rows}
+
     # WEEKLY submissions (past 7 days)
     today = timezone.now().date()
+    week_start = today - timedelta(days=6)
+    week_counts = _counts_by_day(week_start, today)
     week_labels = [(today - timedelta(days=i)).strftime('%a') for i in reversed(range(7))]
     week_data = [
-        Proof.objects.filter(created_at__date=today - timedelta(days=i)).count()
-        for i in reversed(range(7))
+        week_counts.get(today - timedelta(days=i), 0) for i in reversed(range(7))
     ]
 
     # MONTHLY submissions (last 30 days)
+    month_start = today - timedelta(days=29)
+    month_counts = _counts_by_day(month_start, today)
     month_labels = []
     month_data = []
     for i in range(29, -1, -1):  # Last 30 days
         date = today - timedelta(days=i)
         month_labels.append(date.strftime('%b %d'))  # e.g., "Dec 15"
-        count = Proof.objects.filter(created_at__date=date).count()
-        month_data.append(count)
+        month_data.append(month_counts.get(date, 0))
 
     # YEARLY submissions (last 12 months)
-    year_labels = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 
+    year_labels = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
                    'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
-    year_data = []
     current_year = today.year
-    for month in range(1, 13):
-        count = Proof.objects.filter(
-            created_at__year=current_year,
-            created_at__month=month
-        ).count()
-        year_data.append(count)
+    year_rows = (
+        Proof.objects.filter(created_at__year=current_year)
+        .annotate(month=TruncMonth('created_at'))
+        .values('month')
+        .annotate(count=Count('id'))
+    )
+    year_counts = {row['month'].month: row['count'] for row in year_rows}
+    year_data = [year_counts.get(month, 0) for month in range(1, 13)]
 
     context = {
         'total_staff': total_staff,
@@ -880,11 +890,11 @@ def users_list(request):
     for rc in role_counts:
         role = rc['role']
         count = rc['count']
-        if role == 'super_admin':
+        if role == 'orgAdmin':
             admin_count = count
         elif role == 'client':
             client_count = count
-        elif role == 'admin':
+        elif role == 'staff':
             staff_count = count
 
     form = UserRegistrationForm()
@@ -908,8 +918,8 @@ def add_user(request):
         if form.is_valid():
             try:
                 user = form.save(commit=False)
-                # AUTO VERIFY ADMIN CREATED BY SUPER ADMIN
-                if user.role in ['admin', 'super_admin']:
+                # AUTO VERIFY STAFF CREATED BY ORG ADMIN
+                if user.role in ['staff', 'orgAdmin']:
                     user.is_verified = True
 
                 user.save()
@@ -1064,9 +1074,35 @@ def search_proofs(request):
         })
     return JsonResponse({'proofs': data})
 
+def _send_admin_login_otp(user):
+    """Returns True if the code was sent. A transient SMTP failure here must
+    never 500 the login — the OTP row already exists (worst case the user
+    hits Resend), so this just logs and reports failure instead of raising."""
+    otp_code = generate_otp_code()
+    OTP.objects.filter(email=user.email, is_used=False).update(is_used=True)
+    OTP.objects.create(email=user.email, otp_code=otp_code)
+    try:
+        send_mail(
+            subject="Your Admin Login Code",
+            message=f"Your login verification code is {otp_code}. It expires in 5 minutes.",
+            from_email=settings.DEFAULT_FROM_EMAIL,
+            recipient_list=[user.email],
+            fail_silently=False,
+        )
+        return True
+    except Exception:
+        logger.exception("Failed to send admin login OTP email to %s", user.email)
+        return False
+
+
 @csrf_protect
 def admin_login(request):
-    if request.user.is_authenticated:
+    # Only auto-skip the form on a plain visit. A submitted POST always
+    # evaluates the credentials just typed — otherwise an existing session
+    # from another tab/account in the same browser would silently win
+    # before the submitted password is even checked, which looks exactly
+    # like "a different account logged in" when it's really the old session.
+    if request.method == "GET" and request.user.is_authenticated:
         return redirect('admin_dashboard')
 
     if request.method == "POST":
@@ -1079,15 +1115,69 @@ def admin_login(request):
             user
             and user.is_active
             and user.is_staff
-            and user.role in ['super_admin']
+            and user.role in ['orgAdmin']
         ):
-            login(request, user)
-            request.session.cycle_key()
-            return redirect('admin_dashboard')
+            # Drop any stale session for a different account before
+            # starting this one's OTP step.
+            if request.user.is_authenticated and request.user.pk != user.pk:
+                logout(request)
+
+            # Password alone is never enough here — every org-admin login
+            # requires a fresh OTP, so don't call login() yet. The user id
+            # is stashed in the (still-anonymous) session only after the
+            # password has already been verified.
+            if not _send_admin_login_otp(user):
+                messages.error(request, "Couldn't send the verification code right now. Please try again shortly.")
+                return render(request, 'dashboard/login.html')
+
+            request.session['pending_admin_user_id'] = user.id
+            return redirect('admin_login_otp')
 
         messages.error(request, "Invalid credentials or access denied.")
 
     return render(request, 'dashboard/login.html')
+
+
+@csrf_protect
+def admin_login_otp(request):
+    pending_user_id = request.session.get('pending_admin_user_id')
+    if not pending_user_id:
+        return redirect('admin_login')
+
+    try:
+        user = User.objects.get(id=pending_user_id, role='orgAdmin', is_active=True, is_staff=True)
+    except User.DoesNotExist:
+        request.session.pop('pending_admin_user_id', None)
+        return redirect('admin_login')
+
+    if request.method == "POST":
+        if request.POST.get('resend') == '1':
+            if _send_admin_login_otp(user):
+                messages.success(request, "A new code was sent to your email.")
+            else:
+                messages.error(request, "Couldn't send the code right now. Please try again shortly.")
+            return render(request, 'dashboard/login_otp.html', {'email': user.email})
+
+        otp_code = request.POST.get('otp_code', '').strip()
+        try:
+            otp_obj = OTP.objects.filter(email=user.email, otp_code=otp_code, is_used=False).latest('created_at')
+        except OTP.DoesNotExist:
+            messages.error(request, "Invalid verification code.")
+            return render(request, 'dashboard/login_otp.html', {'email': user.email})
+
+        if otp_obj.is_expired():
+            messages.error(request, "That code has expired. Request a new one.")
+            return render(request, 'dashboard/login_otp.html', {'email': user.email})
+
+        otp_obj.is_used = True
+        otp_obj.save()
+
+        request.session.pop('pending_admin_user_id', None)
+        login(request, user)
+        request.session.cycle_key()
+        return redirect('admin_dashboard')
+
+    return render(request, 'dashboard/login_otp.html', {'email': user.email})
 
 
 @csrf_protect
@@ -1242,44 +1332,28 @@ def transactions(request):
         'confirmed_by', 'charge_rule', 'charge_rule__country', 'proof'
       ).all().order_by('-confirmed_at')
 
-    #  Base currency for reporting 
+    #  Base currency for reporting
     base_currency = Currency.objects.filter(code='UGX').first()
 
     if not base_currency:
         base_currency = Currency.objects.first()
 
-    #  Calculate global stats dynamically for all currencies 
-    total_amount_base = Decimal('0.00')
-    total_charge_base = Decimal('0.00')
-
-    # Compute base currency equivalent per transaction
-    tx_base_amounts = []
-    for tx in transactions_qs:
-        try:
-            base_currency_obj = Currency.objects.get(code=tx.currency)
-            rate_obj = ExchangeRate.objects.filter(
-                base_currency=base_currency_obj,
-                target_currency=base_currency,
-                valid_from__lte=timezone.now()
-            ).filter(Q(valid_to__gte=timezone.now()) | Q(valid_to__isnull=True)
-            ).latest('valid_from')
-            rate = rate_obj.rate
-        except (Currency.DoesNotExist, ExchangeRate.DoesNotExist):
-            rate = Decimal('1.00')
-
-        amount_base = tx.amount * rate
-        charge_base = tx.charge_amount * rate
-        total_amount_base += amount_base
-        total_charge_base += charge_base
-
-        tx_base_amounts.append({
-            'tx': tx,
-            'amount_base': amount_base,
-            'charge_base': charge_base
-        })
-
-        total_amount_base += tx.amount * rate
-        total_charge_base += tx.charge_amount * rate
+    #  Calculate global stats dynamically for all currencies
+    # `ugx_equivalent` and `exchange_rate_used` are already computed once, at
+    # save time (see Transaction.save()), so the base-currency totals are a
+    # single DB-side aggregate — no need to re-look-up an ExchangeRate and
+    # recompute per transaction (that was 2 extra queries per row, for every
+    # transaction in the table, on every page load).
+    global_totals = transactions_qs.aggregate(
+        total_amount_base=Coalesce(Sum('ugx_equivalent'), Decimal('0.00'), output_field=DecimalField()),
+        total_charge_base=Coalesce(
+            Sum(F('charge_amount') * Coalesce(F('exchange_rate_used'), Decimal('1.0'))),
+            Decimal('0.00'),
+            output_field=DecimalField(),
+        ),
+    )
+    total_amount_base = global_totals['total_amount_base']
+    total_charge_base = global_totals['total_charge_base']
 
     total_net_base = total_amount_base - total_charge_base
 
@@ -1313,17 +1387,17 @@ def transactions(request):
 
     filtered_qs = transactions_qs.filter(filters)
 
-    #  Filtered totals in base currency 
-    filtered_total_amount_base = Decimal('0.00')
-    filtered_total_charge_base = Decimal('0.00')
-    for tx in filtered_qs:
-        rate_obj = ExchangeRate.objects.filter(
-        base_currency__code=tx.currency,
-        target_currency__code=base_currency
-        ).order_by('-created_at').first()
-        rate = Decimal(str(rate_obj.rate)) if rate_obj else Decimal('1.00')
-        filtered_total_amount_base += tx.amount * rate
-        filtered_total_charge_base += tx.charge_amount * rate
+    #  Filtered totals in base currency (same stored-value aggregate as above)
+    filtered_totals = filtered_qs.aggregate(
+        total_amount_base=Coalesce(Sum('ugx_equivalent'), Decimal('0.00'), output_field=DecimalField()),
+        total_charge_base=Coalesce(
+            Sum(F('charge_amount') * Coalesce(F('exchange_rate_used'), Decimal('1.0'))),
+            Decimal('0.00'),
+            output_field=DecimalField(),
+        ),
+    )
+    filtered_total_amount_base = filtered_totals['total_amount_base']
+    filtered_total_charge_base = filtered_totals['total_charge_base']
     filtered_total_net_base = filtered_total_amount_base - filtered_total_charge_base
 
     #  Aggregate filtered stats by currency 

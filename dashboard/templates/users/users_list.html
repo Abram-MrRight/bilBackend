@@ -30,8 +30,8 @@
                     <div class="filter-badge active" data-filter="all" onclick="filterUsers('all')">
                         All Users
                     </div>
-                    <div class="filter-badge" data-filter="admin" onclick="filterUsers('admin')">
-                        <i class="bi bi-shield-check me-1"></i> Admins
+                    <div class="filter-badge" data-filter="staff" onclick="filterUsers('staff')">
+                        <i class="bi bi-shield-check me-1"></i> Staff
                     </div>
                     <div class="filter-badge" data-filter="client" onclick="filterUsers('client')">
                         <i class="bi bi-people me-1"></i> Clients
@@ -88,8 +88,8 @@
                         </td>
                         <td>
                             <span class="role-badge badge-{{ u.role }}">
-                                <i class="bi bi-{% if u.role == 'admin' %}shield-check{% elif u.role == 'client' %}person{% else %}gear{% endif %} me-1"></i>
-                                {{ u.role|title }}
+                                <i class="bi bi-{% if u.role == 'staff' %}shield-check{% elif u.role == 'client' %}person{% else %}gear{% endif %} me-1"></i>
+                                {{ u.get_role_display }}
                             </span>
                         </td>
                         <td>
@@ -737,7 +737,7 @@ function searchUsers() {
             // Apply role/status filter
             let matchesFilter = true;
             if (activeFilter !== 'all') {
-                if (activeFilter === 'admin' || activeFilter === 'client' || activeFilter === 'staff') {
+                if (activeFilter === 'staff' || activeFilter === 'client' || activeFilter === 'orgAdmin') {
                     matchesFilter = role === activeFilter;
                 } else if (activeFilter === 'active') {
                     matchesFilter = isActive;

@@ -15,7 +15,7 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 # Read .env file with proper path
 environ.Env.read_env(os.path.join(BASE_DIR, '.env'))
 
-CERTS_DIR = "/etc/bil/keys"
+CERTS_DIR = env('CERTS_DIR', default="/etc/bil/keys")
 
 PRIVATE_KEY_PATH = os.path.join(CERTS_DIR, "private_key.pem")
 PUBLIC_KEY_PATH = os.path.join(CERTS_DIR, "public_key.pem")
@@ -69,6 +69,7 @@ INSTALLED_APPS = [
 
 MIDDLEWARE = [
     'django.middleware.security.SecurityMiddleware',
+    'django.middleware.gzip.GZipMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
     'django.middleware.common.CommonMiddleware',
     'django.middleware.csrf.CsrfViewMiddleware',
@@ -171,6 +172,9 @@ USE_I18N = True
 USE_TZ = True
 
 STATIC_URL = '/static/'
+STATICFILES_DIRS = [BASE_DIR / 'static']
+MEDIA_URL = '/media/'
+MEDIA_ROOT = BASE_DIR / 'media'
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 
 AWS_ACCESS_KEY_ID = env('CLOUDFLARE_R2_ACCESS_KEY_ID', default='')
@@ -194,8 +198,12 @@ STORAGES = {
         "OPTIONS":CLOUDFLARE_R2_CONFIG_OPTIONS,
     },
     "staticfiles": {
-        "BACKEND": "helper.cloudflare.storages.StaticFileStorage",
-        "OPTIONS":CLOUDFLARE_R2_CONFIG_OPTIONS,
+        # In DEBUG, serve static files straight from disk (STATICFILES_DIRS)
+        # so template/CSS edits show up on refresh. Only push to R2 in
+        # production, where collectstatic uploads them there once at deploy.
+        "BACKEND": "helper.cloudflare.storages.StaticFileStorage" if not DEBUG
+        else "django.contrib.staticfiles.storage.StaticFilesStorage",
+        "OPTIONS": CLOUDFLARE_R2_CONFIG_OPTIONS if not DEBUG else {},
     },
 }
 

@@ -46,8 +46,8 @@ class CustomUserManager(BaseUserManager):
 class User(AbstractUser):
     ROLE_CHOICES = (
         ('client', 'Client'),
-        ('admin', 'Admin'),
-        ('super_admin', 'Super Admin'),
+        ('staff', 'Staff'),
+        ('orgAdmin', 'Org Admin'),
     )
 
     username = None
@@ -83,6 +83,7 @@ class Proof(TimeStampedModel):
         ('money_received', 'Money Received'),
         ('receiver_contacted', 'Receiver Contacted'),
         ('money_delivered', 'Money Delivered'),
+        ('rejected', 'Rejected'),
     ]
 
     user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='proofs')
@@ -128,6 +129,7 @@ class StatusUpdate(TimeStampedModel):
         ('money_received', 'Money Received'),
         ('receiver_contacted', 'Receiver Contacted'),
         ('money_delivered', 'Money Delivered'),
+        ('rejected', 'Rejected'),
     ]
 
     user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='status_updates')

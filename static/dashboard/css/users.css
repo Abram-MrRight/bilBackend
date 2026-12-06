@@ -141,9 +141,9 @@
     gap: 0.25rem;
 }
 
-.badge-admin { background: linear-gradient(135deg, var(--primary-users), var(--secondary-users)); color: white; }
 .badge-client { background: linear-gradient(135deg, var(--success-users), #059669); color: white; }
 .badge-staff { background: linear-gradient(135deg, var(--info-users), #2563eb); color: white; }
+.badge-orgAdmin { background: linear-gradient(135deg, var(--primary-users), var(--secondary-users)); color: white; }
 
 /* Status Indicator */
 .status-indicator {

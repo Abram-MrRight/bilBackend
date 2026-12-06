@@ -98,18 +98,22 @@ def register(request):
 @api_view(['POST'])
 @permission_classes([AllowAny])
 def login(request):
-    # Decrypt required fields
+    # Email is sent in plaintext (same as OTP/password-reset); only the
+    # password is client-side encrypted.
+    email = request.data.get("email", "").strip().lower()
     try:
-        decrypted = decrypt_required_fields(request.data, ["phone_number", "password"])
-        phone_number = decrypted.get("phone_number", "").strip()
+        decrypted = decrypt_required_fields(request.data, ["password"])
         password = decrypted.get("password", "").strip()
     except ValueError as e:
         return Response({'success': False, 'message': str(e)}, status=status.HTTP_400_BAD_REQUEST)
 
+    if not email:
+        return Response({'success': False, 'message': 'Email is required'}, status=status.HTTP_400_BAD_REQUEST)
+
     try:
-        user = User.objects.get(phone_number=phone_number)
+        user = User.objects.get(email=email)
     except User.DoesNotExist:
-        return Response({'success': False, 'message': 'Phone number not found'}, status=status.HTTP_401_UNAUTHORIZED)
+        return Response({'success': False, 'message': 'Email not found'}, status=status.HTTP_401_UNAUTHORIZED)
 
     if not user.check_password(password):
         return Response({'success': False, 'message': 'Incorrect password'}, status=status.HTTP_401_UNAUTHORIZED)
@@ -120,7 +124,80 @@ def login(request):
             'message': 'Please verify your OTP before logging in'
         }, status=status.HTTP_401_UNAUTHORIZED)
 
+    # The mobile app is for staff/client only — org admin has its own web
+    # dashboard. Without this, an orgAdmin account falls through to the
+    # generic (client) path below and lands in the client experience.
+    if user.role == 'orgAdmin':
+        return Response({
+            'success': False,
+            'message': 'Org admin accounts cannot log in from the mobile app. Please use the web dashboard instead.',
+        }, status=status.HTTP_403_FORBIDDEN)
+
+    # Staff accounts always get a second factor, even with the right
+    # password — tokens aren't issued until confirm_login_otp succeeds.
+    if user.role == 'staff':
+        OTP.objects.filter(email=user.email, is_used=False).update(is_used=True)
+        otp_code = generate_otp_code()
+        OTP.objects.create(email=user.email, otp_code=otp_code)
+        try:
+            send_mail(
+                subject="Your Login Verification Code",
+                message=f"Your login verification code is {otp_code}. It expires in 5 minutes.",
+                from_email=settings.DEFAULT_FROM_EMAIL,
+                recipient_list=[user.email],
+                fail_silently=False,
+            )
+        except Exception:
+            logger.exception("Failed to send staff login OTP email to %s", user.email)
+            return Response({
+                'success': False,
+                'message': "Couldn't send the verification code right now. Please try again shortly.",
+            }, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+        return Response({
+            'success': True,
+            'otp_required': True,
+            'email': user.email,
+            'message': 'A verification code has been sent to your email.',
+        })
+
     # Generate JWT
+    refresh = RefreshToken.for_user(user)
+    return Response({
+        'success': True,
+        'message': 'Login successful',
+        'user': UserSerializer(user).data,
+        'token': {
+            'access': str(refresh.access_token),
+            'refresh': str(refresh)
+        }
+    })
+
+# LOGIN OTP CONFIRM (for roles that require a second factor, e.g. staff)
+@api_view(['POST'])
+@permission_classes([AllowAny])
+def confirm_login_otp(request):
+    email = request.data.get("email", "").strip().lower()
+    otp_code = request.data.get("otp_code", "").strip()
+
+    if not email or not otp_code:
+        return Response({'success': False, 'message': 'Email and OTP are required'}, status=status.HTTP_400_BAD_REQUEST)
+
+    try:
+        otp_obj = OTP.objects.filter(email=email, otp_code=otp_code, is_used=False).latest('created_at')
+    except OTP.DoesNotExist:
+        return Response({'success': False, 'message': 'Invalid OTP'}, status=status.HTTP_400_BAD_REQUEST)
+
+    if otp_obj.is_expired():
+        return Response({'success': False, 'message': 'OTP expired'}, status=status.HTTP_400_BAD_REQUEST)
+
+    try:
+        user = User.objects.get(email=email)
+    except User.DoesNotExist:
+        return Response({'success': False, 'message': 'User not found'}, status=status.HTTP_400_BAD_REQUEST)
+
+    otp_obj.is_used = True
+    otp_obj.save()
+
     refresh = RefreshToken.for_user(user)
     return Response({
         'success': True,
@@ -183,8 +260,8 @@ def update_user(request, user_id):
     except User.DoesNotExist:
         return Response({'success': False, 'message': 'User not found.'}, status=status.HTTP_404_NOT_FOUND)
 
-    # Only super_admin or the user themselves can update
-    if request.user.id != user.id and request.user.role != 'super_admin':
+    # Only orgAdmin or the user themselves can update
+    if request.user.id != user.id and request.user.role != 'orgAdmin':
         return Response({'success': False, 'message': 'Unauthorized.'}, status=status.HTTP_403_FORBIDDEN)
     
     # Create a mutable copy of the data
@@ -396,13 +473,16 @@ def delete_self(request):
 @permission_classes([permissions.IsAuthenticated])
 def list_proofs(request):
     user = request.user
-    if user.role == 'admin':
-        proofs = Proof.objects.filter(user__role='client').select_related('user').prefetch_related('proof_reads')
+    if user.role == 'staff':
+        # Not scoped to role='client' submitters — org admin can no longer
+        # log into the mobile app, so every proof in the system was
+        # submitted by a real client and belongs in staff's inbox.
+        proofs = Proof.objects.all().select_related('user').prefetch_related('proof_reads')
     elif user.role == 'client':
         proofs = Proof.objects.filter(user=user).select_related('user').prefetch_related('proof_reads')
     else:
         # fallback
-        proofs = Proof.objects.filter(user=user) | Proof.objects.filter(proofread__user=user)
+        proofs = Proof.objects.filter(user=user) | Proof.objects.filter(proof_reads__user=user)
 
     proofs = proofs.order_by('-created_at')
     serializer = ProofSerializer(proofs, many=True)
@@ -414,7 +494,7 @@ def list_agents(request):
     user = request.user
 
     # Role-based filtering
-    if user.role in ['admin', 'client']:
+    if user.role in ['staff', 'client']:
         agents = Agent.objects.all()
     else:
         agents = Agent.objects.none()
@@ -579,10 +659,10 @@ def delete_proof(request, proof_id):
 def update_proof_status(request, proof_id):
     user = request.user
 
-    # Admin check
-    if not hasattr(user, 'role') or user.role.lower() != 'admin':
+    # Staff check
+    if not hasattr(user, 'role') or user.role.lower() != 'staff':
         return Response(
-            {'success': False, 'message': 'Unauthorized - Admins only'},
+            {'success': False, 'message': 'Unauthorized - Staff only'},
             status=status.HTTP_403_FORBIDDEN
         )
 
@@ -605,7 +685,22 @@ def update_proof_status(request, proof_id):
         .order_by('id')
         .first()
     )
-    
+
+    # A missing charge rule used to fall through to a silent zero-fee
+    # transfer at delivery time, with no warning to staff. Block it here —
+    # before the proof's status is even validated/saved — so a delivery
+    # attempt can't half-succeed (proof marked delivered, no Transaction).
+    if (
+        decrypted_data.get('status') == 'money_delivered'
+        and not selected_charge_rule
+        and not Transaction.objects.filter(proof=proof).exists()
+    ):
+        return Response({
+            'success': False,
+            'message': f"No charge rule is set up for {proof.currency}. "
+                       "Add one under Charge Rules before confirming delivery.",
+        }, status=status.HTTP_400_BAD_REQUEST)
+
     # serializer ONLY handles Proof fields
     serializer = ProofStatusUpdateSerializer(
         proof,
@@ -667,7 +762,9 @@ def update_proof_status(request, proof_id):
                     return Response({
                         'success': True,
                         'message': 'Delivery confirmed and transaction created',
-                        'data': ProofStatusUpdateSerializer(updated_proof).data  
+                        'proof_deleted': True,
+                        'transaction_id': tx.id,
+                        'data': ProofStatusUpdateSerializer(updated_proof).data
                     })
 
             ProofRead.objects.update_or_create(
@@ -849,11 +946,11 @@ def get_user_transactions(request):
     user = request.user
     
     # Check user role
-    is_admin = hasattr(user, 'role') and user.role.lower() == 'admin'
-    
+    is_admin = hasattr(user, 'role') and user.role.lower() == 'staff'
+
     # Filter based on role
     if is_admin:
-        # Admin can see all transactions
+        # Staff can see all transactions
         transactions = Transaction.objects.all().order_by('-confirmed_at')
         filter_message = "Showing all transactions (admin view)"
     else:
@@ -998,6 +1095,66 @@ def verify_otp(request):
         "success": True,
         "message": "OTP verified successfully"
     }, status=status.HTTP_200_OK)
+
+
+@api_view(['POST'])
+@permission_classes([AllowAny])
+def request_password_reset_otp(request):
+    """Send a one-time code to reset a password — the in-app alternative to
+    request_password_reset's email-link flow, used by the mobile app."""
+    email = request.data.get("email", "").strip()
+
+    if not email:
+        return Response({"success": False, "message": "Email is required"}, status=status.HTTP_400_BAD_REQUEST)
+
+    if not User.objects.filter(email=email).exists():
+        return Response({"success": False, "message": "No account found with that email"}, status=status.HTTP_404_NOT_FOUND)
+
+    OTP.objects.filter(email=email, is_used=False).update(is_used=True)
+    otp_code = generate_otp_code()
+    OTP.objects.create(email=email, otp_code=otp_code)
+
+    send_mail(
+        subject="Your Password Reset Code",
+        message=f"Your password reset code is {otp_code}. It expires in 5 minutes.",
+        from_email=settings.DEFAULT_FROM_EMAIL,
+        recipient_list=[email],
+        fail_silently=False,
+    )
+
+    return Response({"success": True, "message": "A reset code has been sent to your email."})
+
+
+@api_view(['POST'])
+@permission_classes([AllowAny])
+def confirm_password_reset_otp(request):
+    email = request.data.get("email", "").strip()
+    otp_code = request.data.get("otp_code", "").strip()
+    new_password = request.data.get("new_password", "")
+
+    if not email or not otp_code or not new_password:
+        return Response({"success": False, "message": "Email, OTP, and new password are required"}, status=status.HTTP_400_BAD_REQUEST)
+
+    try:
+        otp_obj = OTP.objects.filter(email=email, otp_code=otp_code, is_used=False).latest('created_at')
+    except OTP.DoesNotExist:
+        return Response({"success": False, "message": "Invalid OTP"}, status=status.HTTP_400_BAD_REQUEST)
+
+    if otp_obj.is_expired():
+        return Response({"success": False, "message": "OTP expired"}, status=status.HTTP_400_BAD_REQUEST)
+
+    try:
+        user = User.objects.get(email=email)
+    except User.DoesNotExist:
+        return Response({"success": False, "message": "User not found"}, status=status.HTTP_400_BAD_REQUEST)
+
+    otp_obj.is_used = True
+    otp_obj.save()
+
+    user.set_password(new_password)
+    user.save()
+
+    return Response({"success": True, "message": "Password reset successful"})
 
 
 @api_view(['POST'])

@@ -11,7 +11,9 @@ from .models import *
 # Create custom admin site
 class CustomAdminSite(admin.AdminSite):
     def has_permission(self, request: HttpRequest) -> bool:
-        """Override to allow only superusers"""
+        """This is the developer/superuser backend, independent of the
+        business `role` field (client/staff/orgAdmin) — any Django
+        superuser belongs here, not just org admins."""
         return request.user.is_active and request.user.is_superuser
     
     def login(self, request, extra_context=None):
@@ -40,54 +42,42 @@ class UserAdmin(BaseUserAdmin):
     readonly_fields = ('image_tag',)
     
     def get_queryset(self, request):
-        """Show only super_admin and admin users"""
+        """This developer backend is scoped to org-admin accounts only —
+        staff and client accounts are managed exclusively from the org
+        admin's own dashboard (/dashboard/users/), not duplicated here."""
         qs = super().get_queryset(request)
-        
-        # Superusers see all users
+
         if request.user.is_superuser:
-            return qs
-        
-        # Staff see only users with admin or super_admin roles
-        if request.user.is_staff:
-            return qs.filter(role__in=['admin', 'super_admin'])
-        
+            return qs.filter(role='orgAdmin')
+
         # Regular users see only themselves
         return qs.filter(id=request.user.id)
-    
+
     def has_view_permission(self, request, obj=None):
         """Control view permissions"""
         if request.user.is_superuser:
-            return True
+            return obj is None or obj.role == 'orgAdmin'
         if obj is None:
             return True
-        # Staff can only view staff users or themselves
-        if request.user.is_staff:
-            return obj.is_staff or obj.id == request.user.id
         return obj.id == request.user.id
-    
+
     def has_change_permission(self, request, obj=None):
         """Control edit permissions"""
         if request.user.is_superuser:
-            return True
+            return obj is None or obj.role == 'orgAdmin'
         if obj is None:
             return True
-        # Staff can edit staff users or themselves
-        if request.user.is_staff:
-            return obj.is_staff or obj.id == request.user.id
         return obj.id == request.user.id
-    
+
     def has_delete_permission(self, request, obj=None):
         """Control delete permissions"""
         if request.user.is_superuser:
-            return True
-        if obj is None:
-            return False
-        # Don't allow deleting yourself
-        if obj.id == request.user.id:
-            return False
-        # Staff can delete other staff users
-        if request.user.is_staff and obj.is_staff:
-            return True
+            if obj is None:
+                return True
+            # Don't allow deleting yourself
+            if obj.id == request.user.id:
+                return False
+            return obj.role == 'orgAdmin'
         return False
     
     def get_readonly_fields(self, request, obj=None):

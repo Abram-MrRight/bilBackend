@@ -1,0 +1,97 @@
+{% load static %}
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Bior Investments LTD &middot; Verify Login</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.1/font/bootstrap-icons.css">
+    <link rel="stylesheet" href="{% static 'dashboard/css/login.css' %}">
+</head>
+<body>
+    <div class="bg-slider">
+        <div class="bg-slide" style="background-image: url('{% static 'dashboard/images/login-cover.jpg' %}');"></div>
+        <div class="bg-slide" style="background-image: url('{% static 'dashboard/images/login-cover-2.jpg' %}');"></div>
+    </div>
+    <div class="login-container">
+        <!-- Left Panel -->
+        <div class="left-panel">
+            <div class="logo-container">
+                <div class="logo">
+                    <i class="bi bi-shield-lock"></i>
+                </div>
+            </div>
+            <h1 class="system-title">Bior Investments LTD</h1>
+            <p class="welcome-text">Almost there!</p>
+            <p class="subtitle">Every admin login is verified with a one-time code for your account's security</p>
+        </div>
+
+        <!-- Right Panel -->
+        <div class="right-panel">
+            <h2 class="sign-in-title">Verify Login</h2>
+            <p style="color: var(--text-muted, #6b7280); margin-top: -0.5rem; margin-bottom: 1.5rem;">
+                We've sent a 6-digit code to <strong>{{ email }}</strong>. It expires in 5 minutes.
+            </p>
+
+            {% if messages %}
+                {% for message in messages %}
+                    <div class="alert alert-dismissible fade show {% if message.tags == 'error' %}alert-danger{% else %}alert-info{% endif %}">
+                        {{ message | safe }}
+                        <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
+                    </div>
+                {% endfor %}
+            {% endif %}
+
+            <form method="POST" class="login-form">
+                {% csrf_token %}
+
+                <div class="form-group">
+                    <input type="text" name="otp_code" id="otp_code" class="form-control"
+                           placeholder="Enter 6-digit code" inputmode="numeric" pattern="[0-9]{6}"
+                           maxlength="6" autocomplete="one-time-code" autofocus required
+                           style="letter-spacing: 0.4em; text-align: center; font-size: 1.3rem;">
+                </div>
+
+                <button type="submit" class="btn-sign-in" id="otpSubmitBtn">
+                    <span id="otpSubmitText">Verify &amp; Continue</span>
+                    <span id="otpSubmitSpinner" class="spinner-border spinner-border-sm text-danger" role="status" aria-hidden="true" style="display:none; margin-left: 8px;"></span>
+                </button>
+
+                <div class="form-footer">
+                    <button type="submit" name="resend" value="1" class="btn btn-link p-0" style="font-size: 0.9rem;">
+                        Resend code
+                    </button>
+                    <div class="copyright">
+                        © <span id="currentYear"></span> Bior Investments LTD. All rights reserved.
+                    </div>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/js/bootstrap.bundle.min.js"></script>
+    <script>
+        document.getElementById('currentYear').textContent = new Date().getFullYear();
+
+        // Listening on 'submit' (not the button's 'click') matters here:
+        // 'click' fires even when the required/pattern validation on the
+        // OTP field then blocks the actual submission, which left the
+        // button stuck disabled with a spinner that never went anywhere.
+        // 'submit' only fires once the browser's native validation passes.
+        // event.submitter still lets us scope this to the Verify button
+        // only — this form has a second submit button (Resend).
+        document.querySelector('.login-form').addEventListener('submit', function (e) {
+            if (e.submitter && e.submitter.id === 'otpSubmitBtn') {
+                document.getElementById('otpSubmitText').textContent = 'Verifying...';
+                document.getElementById('otpSubmitSpinner').style.display = 'inline-block';
+                e.submitter.disabled = true;
+            }
+        });
+    </script>
+</body>
+</html>

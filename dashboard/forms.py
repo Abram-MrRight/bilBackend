@@ -225,7 +225,7 @@ class WhatsAppContactForm(forms.ModelForm):
             }),
             'phone_number': forms.TextInput(attrs={
                 'class': 'form-control',
-                'placeholder': '+256772XXXXXX or 211XXXXXX'
+                'placeholder': '+256772XXXXXX or +211XXXXXX'
             }),
         }
 
