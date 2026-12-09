@@ -15,6 +15,10 @@ urlpatterns = [
     path('users/<int:user_id>/update/', views.update_user, name='update_user'),
     path('users/delete/', views.delete_self, name='delete_self'),
 
+    path('receivers/', views.saved_receiver_list_create, name='saved_receiver_list_create'),
+    path('receivers/<int:receiver_id>/', views.saved_receiver_detail, name='saved_receiver_detail'),
+    path('receivers/<int:receiver_id>/touch/', views.touch_saved_receiver, name='touch_saved_receiver'),
+
     path('proof_list/', views.list_proofs, name='list_proofs'),
     path('proofs/', views.upload_proof, name='proofs'),
     path('proofs/<int:proof_id>/', views.get_proof, name='get_proof'),

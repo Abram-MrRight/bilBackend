@@ -412,6 +412,41 @@ class WhatsAppContact(models.Model):
     def __str__(self):
         return f"{self.name or 'Default'}: {self.phone_number}"
 
+class SavedReceiver(TimeStampedModel):
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='saved_receivers')
+    name = models.CharField(max_length=255)
+    phone = models.CharField(max_length=50)
+    city = models.CharField(max_length=255, null=True, blank=True)
+    last_used_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        db_table = 'saved_receivers'
+        unique_together = ('user', 'phone')
+        ordering = ['-last_used_at']
+
+    @classmethod
+    def upsert(cls, user, name, phone, city=None):
+        """Create a new saved receiver, or update+touch an existing one for
+        the same phone number rather than erroring on the unique constraint."""
+        receiver, created = cls.objects.get_or_create(
+            user=user, phone=phone, defaults={'name': name, 'city': city},
+        )
+        if not created:
+            receiver.name = name
+            if city:
+                receiver.city = city
+            receiver.last_used_at = timezone.now()
+            receiver.save()
+        return receiver, created
+
+    def touch(self):
+        self.last_used_at = timezone.now()
+        self.save(update_fields=['last_used_at'])
+
+    def __str__(self):
+        return f"{self.name} ({self.phone})"
+
+
 class OTP(models.Model):
     email = models.EmailField()
     otp_code = models.CharField(max_length=6)

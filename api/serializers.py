@@ -1,7 +1,7 @@
 from rest_framework import serializers
 
 from django.conf import settings
-from .models import Announcement, ChargeRule, Country, Currency, Transaction, UploadProofStep, User, Proof, Agent, CompanyInfo, StatusUpdate, WhatsAppContact
+from .models import Announcement, ChargeRule, Country, Currency, Transaction, UploadProofStep, User, Proof, Agent, CompanyInfo, StatusUpdate, WhatsAppContact, SavedReceiver
 from django.contrib.auth import authenticate
 from .models import Proof, ProofRead, User
 
@@ -191,6 +191,23 @@ class AnnouncementSerializer(serializers.ModelSerializer):
             return request.build_absolute_uri(obj.image.url) if request else obj.image.url
         return None
     
+class SavedReceiverSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = SavedReceiver
+        fields = ['id', 'name', 'phone', 'city', 'last_used_at', 'created_at', 'updated_at']
+        read_only_fields = ['id', 'last_used_at', 'created_at', 'updated_at']
+
+    def validate_name(self, value):
+        if not value.strip():
+            raise serializers.ValidationError('Name is required.')
+        return value.strip()
+
+    def validate_phone(self, value):
+        if not value.strip():
+            raise serializers.ValidationError('Phone number is required.')
+        return value.strip()
+
+
 class AgentSerializer(serializers.ModelSerializer):
     full_logo_url = serializers.SerializerMethodField()
 

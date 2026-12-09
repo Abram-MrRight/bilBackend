@@ -16,8 +16,8 @@ from api.utils import decrypt_message, encrypt_message, generate_otp_code, gener
 from .serializers import AgentSerializer, AnnouncementSerializer, ChargeRuleSerializer, CompanyInfoSerializer, CountrySerializer, CurrencySerializer, ProofSerializer, ProofStatusUpdateSerializer, RegisterSerializer, LoginSerializer, TransactionSerializer, UploadProofStepSerializer, UserSerializer, WhatsAppContactSerializer
 from rest_framework.views import APIView
 from rest_framework import generics, permissions, status
-from .models import OTP, Agent, Announcement, ChargeRule, CompanyInfo, Country, Currency, Proof, ProofRead, Transaction, UploadProofStep, User, WhatsAppContact
-from .serializers import UserSerializer, UserUpdateSerializer
+from .models import OTP, Agent, Announcement, ChargeRule, CompanyInfo, Country, Currency, Proof, ProofRead, SavedReceiver, Transaction, UploadProofStep, User, WhatsAppContact
+from .serializers import SavedReceiverSerializer, UserSerializer, UserUpdateSerializer
 from rest_framework.decorators import api_view, permission_classes, parser_classes
 from rest_framework.parsers import MultiPartParser, FormParser
 from django.db.models import Q
@@ -467,6 +467,68 @@ def delete_self(request):
     user = request.user
     user.delete()
     return Response({'success': True, 'message': 'Your account has been deleted successfully.'})
+
+
+# Saved receivers (client's "send again" address book)
+@api_view(['GET', 'POST'])
+@permission_classes([permissions.IsAuthenticated])
+def saved_receiver_list_create(request):
+    user = request.user
+
+    if request.method == 'GET':
+        receivers = SavedReceiver.objects.filter(user=user)
+        serializer = SavedReceiverSerializer(receivers, many=True)
+        return Response({'success': True, 'data': serializer.data})
+
+    # POST: create, or update+touch an existing receiver sharing the same
+    # phone number rather than erroring on the unique constraint — this
+    # mirrors how the client re-saves a receiver on every transfer to them.
+    serializer = SavedReceiverSerializer(data=request.data)
+    if not serializer.is_valid():
+        return Response({'success': False, 'errors': serializer.errors}, status=status.HTTP_400_BAD_REQUEST)
+
+    receiver, created = SavedReceiver.upsert(
+        user=user,
+        name=serializer.validated_data['name'],
+        phone=serializer.validated_data['phone'],
+        city=serializer.validated_data.get('city'),
+    )
+    data = SavedReceiverSerializer(receiver).data
+    return Response(
+        {'success': True, 'data': data},
+        status=status.HTTP_201_CREATED if created else status.HTTP_200_OK,
+    )
+
+
+@api_view(['PUT', 'PATCH', 'DELETE'])
+@permission_classes([permissions.IsAuthenticated])
+def saved_receiver_detail(request, receiver_id):
+    try:
+        receiver = SavedReceiver.objects.get(id=receiver_id, user=request.user)
+    except SavedReceiver.DoesNotExist:
+        return Response({'success': False, 'message': 'Receiver not found.'}, status=status.HTTP_404_NOT_FOUND)
+
+    if request.method in ('PUT', 'PATCH'):
+        serializer = SavedReceiverSerializer(receiver, data=request.data, partial=True)
+        if serializer.is_valid():
+            serializer.save()
+            return Response({'success': True, 'data': serializer.data})
+        return Response({'success': False, 'errors': serializer.errors}, status=status.HTTP_400_BAD_REQUEST)
+
+    receiver.delete()
+    return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+@api_view(['POST'])
+@permission_classes([permissions.IsAuthenticated])
+def touch_saved_receiver(request, receiver_id):
+    try:
+        receiver = SavedReceiver.objects.get(id=receiver_id, user=request.user)
+    except SavedReceiver.DoesNotExist:
+        return Response({'success': False, 'message': 'Receiver not found.'}, status=status.HTTP_404_NOT_FOUND)
+
+    receiver.touch()
+    return Response({'success': True, 'data': SavedReceiverSerializer(receiver).data})
 
 # List proofs (role-based)
 @api_view(['GET'])
