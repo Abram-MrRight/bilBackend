@@ -235,6 +235,9 @@ if env('EMAIL_HOST_USER', default='') and env('EMAIL_HOST_PASSWORD', default='')
     EMAIL_HOST_USER = env('EMAIL_HOST_USER')
     EMAIL_HOST_PASSWORD = env('EMAIL_HOST_PASSWORD')
     DEFAULT_FROM_EMAIL = env('DEFAULT_FROM_EMAIL', default=EMAIL_HOST_USER)
+    # Unset, Django's SMTP connection has no timeout at all — a stalled
+    # handshake would otherwise hang the background send thread forever.
+    EMAIL_TIMEOUT = env.int('EMAIL_TIMEOUT', default=10)
 else:
     # Use console backend for development/testing
     EMAIL_BACKEND = 'django.core.mail.backends.console.EmailBackend'

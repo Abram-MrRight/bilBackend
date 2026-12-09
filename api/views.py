@@ -4,6 +4,7 @@ from tokenize import TokenError
 import traceback
 import uuid
 import logging
+import threading
 from warnings import filters
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404, render
@@ -1047,6 +1048,20 @@ class EncryptMessageView(APIView):
         encrypted = encrypt_message(message)
         return Response({'encrypted_message': encrypted}, status=status.HTTP_200_OK)
     
+def _send_otp_email(email, otp_code):
+    try:
+        send_mail(
+            subject="Your OTP Code",
+            message=f"Your OTP code is {otp_code}. It expires in 5 minutes.",
+            from_email=settings.DEFAULT_FROM_EMAIL,
+            recipient_list=[email],
+            fail_silently=False,
+        )
+        logger.info(f"OTP email sent to {email}")
+    except Exception:
+        logger.exception("OTP EMAIL FAILED")
+
+
 @api_view(['POST'])
 @permission_classes([AllowAny])
 def generate_otp(request):
@@ -1074,25 +1089,13 @@ def generate_otp(request):
         otp_code=otp_code
     )
 
-    try:
-        send_mail(
-            subject="Your OTP Code",
-            message=f"Your OTP code is {otp_code}. It expires in 5 minutes.",
-            from_email=settings.DEFAULT_FROM_EMAIL,
-            recipient_list=[email],
-            fail_silently=False
-        )
-
-        print(f"OTP SENT TO: {email}")
-
-    except Exception as e:
-        logger.exception("OTP EMAIL FAILED")
-        print("EMAIL ERROR:", str(e))
-
-        return Response({
-            "success": False,
-            "message": f"Email sending failed: {str(e)}"
-        }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+    # Sending over Gmail SMTP inline (there's no Celery/task queue in this
+    # project) made every OTP request — login, password reset, and now
+    # account deletion — block on however long the SMTP round trip took,
+    # which could stretch to several seconds or stall outright. The OTP is
+    # already persisted at this point, so respond immediately and let the
+    # email go out in the background instead of making the app wait on it.
+    threading.Thread(target=_send_otp_email, args=(email, otp_code), daemon=True).start()
 
     return Response({
         "success": True,
