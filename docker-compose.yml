@@ -34,8 +34,15 @@ services:
     # Media and collected static files are not volumed: production reads/
     # writes both straight from Cloudflare R2 (see the STORAGES setting),
     # so the container itself stays stateless aside from local_certs.
-    ports:
-      - "127.0.0.1:8000:8000"
+    #
+    # No `ports:` publish here on purpose -- Dokploy's Traefik reaches this
+    # container directly over its own internal Docker network, using the
+    # "Container Port: 8000" set in the app's Domain settings. Publishing
+    # 8000 to the host as well only risks colliding with anything else
+    # already bound to that port on the server (e.g. a leftover gunicorn
+    # process from the old manual-VPS deployment).
+    expose:
+      - "8000"
     depends_on:
       - db
 
