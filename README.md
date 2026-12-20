@@ -119,19 +119,10 @@ pip install -r requirements.txt
 
 ## 4️⃣ Environment Setup
 
-Create .env file:
+Copy `.env.example` to `.env` and fill in real values (it documents every
+setting the app reads — database, email, Cloudflare R2, Turnstile, Groq):
 ```
-DEBUG=True
-ALLOWED_HOSTS=127.0.0.1,localhost
-
-DATABASE_ENGINE=django.db.backends.sqlite3
-DATABASE_NAME=db.sqlite3
-
-EMAIL_HOST=smtp.gmail.com
-EMAIL_PORT=587
-EMAIL_USE_TLS=True
-EMAIL_HOST_USER=
-EMAIL_HOST_PASSWORD=
+cp .env.example .env
 ```
 
 ## 5️⃣ Run Server
@@ -140,6 +131,57 @@ python manage.py migrate
 python manage.py runserver
 ```
 # 🚀 Deployment
+
+## 🐳 Option A: Docker / Dokploy (recommended)
+
+The backend is container-ready: `Dockerfile` + `docker-compose.yml` at the
+repo root, `requirements/` split into `base.txt`/`dev.txt`/`prod.txt` (same
+layout as the movieApp backend), so it can be pushed to
+[Dokploy](https://dokploy.com).
+
+Production runs its **own** Postgres (the `db` service in
+`docker-compose.yml`) instead of the Neon database local dev's `.env`
+points at — the server has the disk for it. Because of that second
+service, deploy this as a **Docker Compose** application in Dokploy, not
+a plain single-Dockerfile one.
+
+**In Dokploy:**
+1. Create an Application, point it at this repo/path (`Bil_backend/`), build type **Docker Compose** (uses `docker-compose.yml` as-is — `web` + `db`).
+2. Add the environment variables from `.env` (production values — see below) in Dokploy's Environment tab, plus `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD` for the new `db` service. Dokploy injects these itself; you do not need to commit a production `.env`.
+3. Add **volume mounts** for `/app/local_certs` on `web` (the RSA keypair used by `api/utils.py` for field-in-transit encryption — upload `private_key.pem`/`public_key.pem` into it once, never bake real keys into the image) and let `postgres_data` on `db` persist normally (already declared in the compose file).
+4. Set the exposed port to `8000` on `web` and let Dokploy's Traefik handle the domain + HTTPS (do **not** also run nginx/certbot in front of it — that's only needed for the manual VPS path below).
+5. Deploy. `web` runs `migrate` → `collectstatic` → `gunicorn` on start (see `docker-compose.yml`'s `command`); `db` just needs to come up first, which `depends_on` already ensures.
+6. Since this is a brand-new Postgres (nothing to migrate from Neon), the first deploy's `migrate` creates all tables fresh — no data import step needed.
+
+**Production env values that differ from local dev's `.env`:**
+```
+DEBUG=False
+DJANGO_SECRET_KEY=<50+ random chars — generate one, don't reuse the dev default>
+ALLOWED_HOSTS=bil.atong-abraham.site
+CSRF_TRUSTED_ORIGINS=https://bil.atong-abraham.site
+CERTS_DIR=/app/local_certs
+LOG_BASE_DIR=/app/logs
+POSTGRES_DB=bilsend
+POSTGRES_USER=bilsend
+POSTGRES_PASSWORD=<a strong password — required, compose refuses to start without it>
+```
+`DATABASE_URL` is no longer taken from `.env` in production — compose
+builds it itself from the `POSTGRES_*` vars above, pointed at the `db`
+service (see the `web.environment` block in `docker-compose.yml`). Local
+dev keeps using Neon via `.env`'s existing `DATABASE_URL`, unchanged. The
+`CLOUDFLARE_R2_*`, `EMAIL_*`, `TURNSTILE_*` and `GROQ_*` keys still carry
+over from local `.env` as-is. Media and static files are **not** volumed:
+both already read/write straight to Cloudflare R2 in production
+(`STORAGES` in `bil/settings.py`), so `web` only persists `local_certs`
+and `db` only persists `postgres_data`.
+
+**To test the image locally** (needs Docker Desktop running):
+```
+docker compose build
+docker compose up
+```
+
+## 🖥️ Option B: Manual VPS (legacy)
 
 ## 1️⃣ Install Server Dependencies
 ```

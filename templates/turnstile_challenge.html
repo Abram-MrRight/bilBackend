@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Verifying&hellip;</title>
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      height: 100%;
+      /* Transparent, not a hardcoded color -- the hosting WebView sets
+         its own background (see turnstile_inline_widget.dart's
+         setBackgroundColor), so this blends with whatever surrounds it
+         instead of showing as a solid box. */
+      background: transparent;
+    }
+    #turnstile-widget {
+      width: 100%;
+    }
+  </style>
+</head>
+<body>
+  <div id="turnstile-widget"></div>
+  <script>
+    // window.TurnstileChannel only exists inside the Flutter WebView that
+    // hosts this page (see turnstile_inline_widget.dart) -- guarded so this
+    // page doesn't error if ever opened in a plain browser.
+    var _sent = false;
+    function sendToken(token) {
+      if (_sent) return;
+      _sent = true;
+      if (window.TurnstileChannel) { TurnstileChannel.postMessage(token || ''); }
+    }
+
+    var widgetId = null;
+
+    // Explicit render (not the data-* auto-render attributes) -- some
+    // embedded WebViews (degraded WebGL, font-loading errors) don't
+    // reliably fire the data-callback attribute lookup even though
+    // Cloudflare's own widget UI shows "Success!". This registers the
+    // callback as a real JS function reference instead of a string, and
+    // the poll below is a belt-and-suspenders backup in case even that
+    // doesn't fire in a given environment.
+    function onTurnstileLoad() {
+      widgetId = turnstile.render('#turnstile-widget', {
+        sitekey: '{{ turnstile_site_key|escapejs }}',
+        size: 'flexible',
+        callback: sendToken,
+        'error-callback': function () { sendToken(''); },
+        'expired-callback': function () { sendToken(''); },
+      });
+
+      var pollId = setInterval(function () {
+        if (_sent) {
+          clearInterval(pollId);
+          return;
+        }
+        if (widgetId === null) return;
+        var response = turnstile.getResponse(widgetId);
+        if (response) {
+          clearInterval(pollId);
+          sendToken(response);
+        }
+      }, 500);
+    }
+  </script>
+  <script src="https://challenges.cloudflare.com/turnstile/v0/api.js?onload=onTurnstileLoad" async defer></script>
+</body>
+</html>

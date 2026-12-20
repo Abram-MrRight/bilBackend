@@ -1,0 +1,45 @@
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-bilsend}
+      POSTGRES_USER: ${POSTGRES_USER:-bilsend}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+
+  web:
+    build: .
+    restart: unless-stopped
+    command: >
+      sh -c "python manage.py migrate --noinput &&
+             python manage.py collectstatic --noinput &&
+             gunicorn bil.wsgi:application --bind 0.0.0.0:8000 --workers 3 --timeout 120"
+    env_file: .env
+    environment:
+      # Self-hosted Postgres on this same server -- overrides whatever
+      # DATABASE_URL is in .env (Neon, or anything else left over from
+      # local dev). Server has the disk for it now, so there's no managed
+      # DB in production anymore.
+      DATABASE_URL: postgres://${POSTGRES_USER:-bilsend}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-bilsend}
+    volumes:
+      # RSA keypair for field-in-transit encryption (api/utils.py) -- never
+      # baked into the image. Populate this volume with the real
+      # private_key.pem/public_key.pem once (e.g. `docker cp` into the
+      # running container, or a Dokploy file mount), then leave it alone
+      # across redeploys.
+      - certs_data:/app/local_certs
+      - logs_data:/app/logs
+    # Media and collected static files are not volumed: production reads/
+    # writes both straight from Cloudflare R2 (see the STORAGES setting),
+    # so the container itself stays stateless aside from local_certs.
+    ports:
+      - "127.0.0.1:8000:8000"
+    depends_on:
+      - db
+
+volumes:
+  postgres_data:
+  certs_data:
+  logs_data:

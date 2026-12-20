@@ -1,0 +1,28 @@
+# Same exclusions as .gitignore, plus Docker-build-specific ones --
+# never bake the venv, real secrets, or the RSA keypair into the image.
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+
+venv/
+.env
+.env.*
+local_certs/
+certs/
+
+db.sqlite3
+media/
+staticfiles/
+
+.vscode/
+.idea/
+.DS_Store
+
+logs/
+
+.git/
+.github/
+.dockerignore
+Dockerfile
+docker-compose.yml

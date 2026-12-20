@@ -459,3 +459,37 @@ class OTP(models.Model):
 
     def __str__(self):
         return f"{self.email} - {self.otp_code}"
+
+
+class SupportConversation(TimeStampedModel):
+    """A user's chat with the in-app Bil Assistant chatbot (api.chatbot).
+    Async/polled, not a live socket -- each message a user sends gets one
+    bot reply appended before the request returns."""
+
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='support_conversations'
+    )
+
+    class Meta:
+        db_table = 'support_conversations'
+        ordering = ['-updated_at']
+
+    def __str__(self):
+        return f"Support conversation #{self.pk} ({self.user_id})"
+
+
+class SupportMessage(TimeStampedModel):
+    class Sender(models.TextChoices):
+        USER = 'user', 'User'
+        BOT = 'bot', 'Bot'
+
+    conversation = models.ForeignKey(SupportConversation, on_delete=models.CASCADE, related_name='messages')
+    sender = models.CharField(max_length=10, choices=Sender.choices)
+    body = models.TextField(max_length=4000)
+
+    class Meta:
+        db_table = 'support_messages'
+        ordering = ['created_at']
+
+    def __str__(self):
+        return f"{self.sender} -> {self.conversation_id}: {self.body[:40]}"

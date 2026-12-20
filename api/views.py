@@ -14,10 +14,11 @@ from rest_framework.response import Response
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework_simplejwt.tokens import RefreshToken
 from api.utils import decrypt_message, encrypt_message, generate_otp_code, generate_receipt_pdf, send_receipt_email
-from .serializers import AgentSerializer, AnnouncementSerializer, ChargeRuleSerializer, CompanyInfoSerializer, CountrySerializer, CurrencySerializer, ProofSerializer, ProofStatusUpdateSerializer, RegisterSerializer, LoginSerializer, TransactionSerializer, UploadProofStepSerializer, UserSerializer, WhatsAppContactSerializer
+from .serializers import AgentSerializer, AnnouncementSerializer, ChargeRuleSerializer, CompanyInfoSerializer, CountrySerializer, CurrencySerializer, ProofSerializer, ProofStatusUpdateSerializer, RegisterSerializer, LoginSerializer, TransactionSerializer, UploadProofStepSerializer, UserSerializer, WhatsAppContactSerializer, SupportConversationSerializer, SupportMessageCreateSerializer
 from rest_framework.views import APIView
 from rest_framework import generics, permissions, status
-from .models import OTP, Agent, Announcement, ChargeRule, CompanyInfo, Country, Currency, Proof, ProofRead, SavedReceiver, Transaction, UploadProofStep, User, WhatsAppContact
+from api import chatbot, turnstile
+from .models import OTP, Agent, Announcement, ChargeRule, CompanyInfo, Country, Currency, Proof, ProofRead, SavedReceiver, Transaction, UploadProofStep, User, WhatsAppContact, SupportConversation, SupportMessage
 from .serializers import SavedReceiverSerializer, UserSerializer, UserUpdateSerializer
 from rest_framework.decorators import api_view, permission_classes, parser_classes
 from rest_framework.parsers import MultiPartParser, FormParser
@@ -59,6 +60,17 @@ def decrypt_required_fields(request_data, fields):
 @api_view(['POST'])
 @permission_classes([AllowAny])
 def register(request):
+    # Checked before anything else gets touched -- a bot never gets to
+    # spend a decryption/DB-write attempt. No-ops when TURNSTILE_SECRET_KEY
+    # is blank (not yet configured), same as the dashboard login.
+    if settings.TURNSTILE_SECRET_KEY and not turnstile.verify_token(
+        request.data.get('turnstile_token', ''), remote_ip=request.META.get('REMOTE_ADDR')
+    ):
+        return Response(
+            {'success': False, 'message': 'Verification failed. Please try again.'},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
     # Decrypt required fields first
     fields_to_decrypt = ["fullname", "phone_number", "password"]
     try:
@@ -99,6 +111,16 @@ def register(request):
 @api_view(['POST'])
 @permission_classes([AllowAny])
 def login(request):
+    # Checked before any password check or DB lookup -- same rationale as
+    # register(). No-ops when TURNSTILE_SECRET_KEY is blank.
+    if settings.TURNSTILE_SECRET_KEY and not turnstile.verify_token(
+        request.data.get('turnstile_token', ''), remote_ip=request.META.get('REMOTE_ADDR')
+    ):
+        return Response(
+            {'success': False, 'message': 'Verification failed. Please try again.'},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
     # Email is sent in plaintext (same as OTP/password-reset); only the
     # password is client-side encrypted.
     email = request.data.get("email", "").strip().lower()
@@ -1232,3 +1254,62 @@ def debug_encrypt(request):
     return Response({
         "encrypted": encrypt_message(message)
     })
+
+
+# ---------------------------------------------------------------------------
+# Support chatbot (Bil Assistant) -- see api.chatbot. Each conversation is
+# the current user's own; a bot reply is appended synchronously before the
+# request returns. There is no in-app human hand-off -- when the bot can't
+# help, its own reply points the user at Profile's WhatsApp support instead.
+# ---------------------------------------------------------------------------
+
+def _reply_with_bot(conversation, history, user_message):
+    bot_replies_so_far = sum(1 for turn in history if turn['sender'] == 'bot')
+    if bot_replies_so_far >= chatbot.MAX_BOT_REPLIES:
+        reply = chatbot.handoff_message()
+    else:
+        try:
+            reply = chatbot.ask(history, user_message)['reply']
+        except chatbot.ChatbotError:
+            logger.exception('chatbot call failed for conversation=%s', conversation.pk)
+            reply = chatbot.handoff_message()
+
+    SupportMessage.objects.create(conversation=conversation, sender=SupportMessage.Sender.BOT, body=reply)
+    conversation.save(update_fields=['updated_at'])
+
+
+@api_view(['POST'])
+@permission_classes([IsAuthenticated])
+def start_support_conversation(request):
+    serializer = SupportMessageCreateSerializer(data=request.data)
+    serializer.is_valid(raise_exception=True)
+    body = serializer.validated_data['body']
+
+    conversation = SupportConversation.objects.create(user=request.user)
+    SupportMessage.objects.create(conversation=conversation, sender=SupportMessage.Sender.USER, body=body)
+    _reply_with_bot(conversation, history=[], user_message=body)
+
+    conversation = SupportConversation.objects.prefetch_related('messages').get(pk=conversation.pk)
+    return Response(
+        {'success': True, 'data': SupportConversationSerializer(conversation).data},
+        status=status.HTTP_201_CREATED,
+    )
+
+
+@api_view(['POST'])
+@permission_classes([IsAuthenticated])
+def add_support_message(request, conversation_id):
+    conversation = get_object_or_404(SupportConversation, pk=conversation_id, user=request.user)
+    serializer = SupportMessageCreateSerializer(data=request.data)
+    serializer.is_valid(raise_exception=True)
+    body = serializer.validated_data['body']
+
+    # Captured before adding the new message below -- ask() wants the
+    # turns that came *before* this one, passed separately.
+    history = [{'sender': m.sender, 'body': m.body} for m in conversation.messages.order_by('created_at')]
+
+    SupportMessage.objects.create(conversation=conversation, sender=SupportMessage.Sender.USER, body=body)
+    _reply_with_bot(conversation, history=history, user_message=body)
+
+    conversation = SupportConversation.objects.prefetch_related('messages').get(pk=conversation.pk)
+    return Response({'success': True, 'data': SupportConversationSerializer(conversation).data})

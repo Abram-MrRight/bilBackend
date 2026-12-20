@@ -49,4 +49,7 @@ urlpatterns = [
     path('otp_generate/', views.generate_otp, name = "otp_generate"),
     path('otp_verify/', views.verify_otp, name = "otp_verify"),
     path("encrypt/", views.debug_encrypt),
+
+    path('support/conversations/', views.start_support_conversation, name='start_support_conversation'),
+    path('support/conversations/<int:conversation_id>/messages/', views.add_support_message, name='add_support_message'),
 ]

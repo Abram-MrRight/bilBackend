@@ -62,7 +62,8 @@ from decimal import Decimal, ROUND_HALF_UP
 from django.db.models import Avg, F, Q
 from decimal import Decimal
 from collections import defaultdict
-from django.conf import settings 
+from django.conf import settings
+from dashboard import turnstile
 
 import shutil
 import psutil
@@ -1135,7 +1136,18 @@ def admin_login(request):
     if request.method == "GET" and request.user.is_authenticated:
         return redirect('admin_dashboard')
 
+    turnstile_context = {'turnstile_site_key': settings.TURNSTILE_SITE_KEY}
+
     if request.method == "POST":
+        # Checked before authenticate() runs, so a bot never gets to spend a
+        # password-hashing attempt, let alone trigger the OTP email below.
+        if settings.TURNSTILE_SECRET_KEY and not turnstile.verify_token(
+            request.POST.get('cf-turnstile-response', ''),
+            remote_ip=request.META.get('REMOTE_ADDR'),
+        ):
+            messages.error(request, "Verification failed. Please try again.")
+            return render(request, 'dashboard/login.html', turnstile_context)
+
         email = request.POST.get('email')
         password = request.POST.get('password')
 
@@ -1158,14 +1170,14 @@ def admin_login(request):
             # password has already been verified.
             if not _send_admin_login_otp(user):
                 messages.error(request, "Couldn't send the verification code right now. Please try again shortly.")
-                return render(request, 'dashboard/login.html')
+                return render(request, 'dashboard/login.html', turnstile_context)
 
             request.session['pending_admin_user_id'] = user.id
             return redirect('admin_login_otp')
 
         messages.error(request, "Invalid credentials or access denied.")
 
-    return render(request, 'dashboard/login.html')
+    return render(request, 'dashboard/login.html', turnstile_context)
 
 
 @csrf_protect

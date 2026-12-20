@@ -1,0 +1,8 @@
+-r base.txt
+
+# Only used to regenerate requirements/base.txt locally (pip freeze via
+# pipreqs) -- never needed at runtime, so kept out of base.txt/prod.txt.
+pipreqs==0.4.13
+colorama==0.4.6
+docopt==0.6.2
+yarg==0.1.10

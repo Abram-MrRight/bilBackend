@@ -1,7 +1,7 @@
 from rest_framework import serializers
 
 from django.conf import settings
-from .models import Announcement, ChargeRule, Country, Currency, Transaction, UploadProofStep, User, Proof, Agent, CompanyInfo, StatusUpdate, WhatsAppContact, SavedReceiver
+from .models import Announcement, ChargeRule, Country, Currency, Transaction, UploadProofStep, User, Proof, Agent, CompanyInfo, StatusUpdate, WhatsAppContact, SavedReceiver, SupportConversation, SupportMessage
 from django.contrib.auth import authenticate
 from .models import Proof, ProofRead, User
 
@@ -247,3 +247,23 @@ class TransactionSerializer(serializers.ModelSerializer):
     class Meta:
         model = Transaction
         fields = '__all__'
+
+
+class SupportMessageSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = SupportMessage
+        fields = ['id', 'sender', 'body', 'created_at']
+        read_only_fields = fields
+
+
+class SupportConversationSerializer(serializers.ModelSerializer):
+    messages = SupportMessageSerializer(many=True, read_only=True)
+
+    class Meta:
+        model = SupportConversation
+        fields = ['id', 'created_at', 'updated_at', 'messages']
+        read_only_fields = fields
+
+
+class SupportMessageCreateSerializer(serializers.Serializer):
+    body = serializers.CharField(max_length=4000, min_length=1)
