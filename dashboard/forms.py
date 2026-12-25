@@ -13,7 +13,7 @@ class CountryForm(forms.ModelForm):
 class CurrencyForm(forms.ModelForm):
     class Meta:
         model = Currency
-        fields = ['country', 'name', 'code', 'symbol']
+        fields = ['country', 'name', 'code']
 
 class ChargeRuleForm(forms.ModelForm):
     country = forms.ModelChoiceField(
@@ -49,6 +49,69 @@ class ChargeRuleForm(forms.ModelForm):
             self.fields['currency'].queryset = Currency.objects.filter(
                 country=self.instance.country
             )
+
+
+class AddCountryCurrencyChargeForm(forms.Form):
+    """Single-screen replacement for the old separate Add Country / Add
+    Currency / Add Charge Rule pages. `country`/`new_country_name` are
+    mutually exclusive: pick an existing country or name a new one.
+    Country.code is not collected here — it's set from currency_code
+    (the mobile app treats Country.code as "the currency code" for that
+    country, so it must match, not be independently typed)."""
+
+    country = forms.ModelChoiceField(
+        queryset=Country.objects.all(),
+        required=False,
+        empty_label="+ Add new country",
+        widget=forms.Select(attrs={'class': 'form-control', 'id': 'id_country'})
+    )
+    new_country_name = forms.CharField(
+        required=False,
+        label="New country name",
+        widget=forms.TextInput(attrs={'class': 'form-control', 'id': 'id_new_country_name', 'placeholder': 'e.g. Uganda'})
+    )
+    currency_name = forms.CharField(
+        label="Currency name",
+        widget=forms.TextInput(attrs={'class': 'form-control', 'placeholder': 'e.g. Ugandan Shilling'})
+    )
+    currency_code = forms.CharField(
+        max_length=10,
+        label="Currency code",
+        widget=forms.TextInput(attrs={'class': 'form-control', 'placeholder': 'e.g. UGX'})
+    )
+    charge_percentage = forms.DecimalField(
+        max_digits=5,
+        decimal_places=2,
+        initial=0,
+        label="Charge percentage",
+        widget=forms.NumberInput(attrs={'class': 'form-control'})
+    )
+
+    def clean_currency_code(self):
+        return self.cleaned_data['currency_code'].strip().upper()
+
+    def clean(self):
+        cleaned = super().clean()
+        country = cleaned.get('country')
+        new_country_name = (cleaned.get('new_country_name') or '').strip()
+        cleaned['new_country_name'] = new_country_name
+
+        if country and new_country_name:
+            raise forms.ValidationError("Choose either an existing country or a new one, not both.")
+        if not country and not new_country_name:
+            raise forms.ValidationError("Select an existing country or enter a name for a new one.")
+
+        if new_country_name and Country.objects.filter(name__iexact=new_country_name).exists():
+            raise forms.ValidationError(f'A country named "{new_country_name}" already exists.')
+
+        currency_code = cleaned.get('currency_code')
+        if country and currency_code and Currency.objects.filter(country=country, code__iexact=currency_code).exists():
+            raise forms.ValidationError(f'{country} already has a currency with code "{currency_code}".')
+
+        if not country and currency_code and Country.objects.filter(code__iexact=currency_code).exists():
+            raise forms.ValidationError(f'Currency code "{currency_code}" is already used by another country.')
+
+        return cleaned
 
 
 class UserRegistrationForm(UserCreationForm):

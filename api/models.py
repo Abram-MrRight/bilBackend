@@ -224,7 +224,6 @@ class Currency(models.Model):
     country = models.ForeignKey(Country, on_delete=models.CASCADE, related_name="currencies")
     name = models.CharField(max_length=50)
     code = models.CharField(max_length=10)
-    symbol = models.CharField(max_length=10, null=True, blank=True)
     is_active = models.BooleanField(default=True)  # ADD THIS
     color = models.CharField(max_length=7, default="#6c757d")
 

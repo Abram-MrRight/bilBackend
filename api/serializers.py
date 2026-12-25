@@ -167,7 +167,7 @@ class CountrySerializer(serializers.ModelSerializer):
 class CurrencySerializer(serializers.ModelSerializer):
     class Meta:
         model = Currency
-        fields = ['id', 'name', 'code', 'symbol']
+        fields = ['id', 'name', 'code']
 
 class ChargeRuleSerializer(serializers.ModelSerializer):
     country_name = serializers.CharField(source='country.name', read_only=True)

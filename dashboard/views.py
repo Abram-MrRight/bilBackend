@@ -4,6 +4,7 @@ from pyexpat.errors import messages
 import uuid
 from django.http import JsonResponse
 from django.contrib.auth.decorators import login_required
+from django.db import transaction as db_transaction, IntegrityError
 from django.db.models import Count
 from api.models import Agent, Announcement, ChargeRule, CompanyInfo, Country, Currency, ExchangeRate, OTP, Proof, Transaction, UploadProofStep, User, WhatsAppContact
 from datetime import datetime, timedelta
@@ -29,7 +30,7 @@ from api.utils import convert_currency, generate_otp_code
 from django.core.mail import send_mail
 
 logger = logging.getLogger(__name__)
-from dashboard.forms import AgentForm, AnnouncementForm, ChargeRuleForm, CompanyInfoForm, CountryForm, CurrencyForm, ProfileForm, UploadProofStepForm, UserDetailForm, UserEditForm, UserRegistrationForm, WhatsAppContactForm
+from dashboard.forms import AddCountryCurrencyChargeForm, AgentForm, AnnouncementForm, ChargeRuleForm, CompanyInfoForm, CountryForm, CurrencyForm, ProfileForm, UploadProofStepForm, UserDetailForm, UserEditForm, UserRegistrationForm, WhatsAppContactForm
 # views.py
 import datetime
 import io
@@ -323,7 +324,6 @@ def analytics_dashboard(request):
             currency_stats.append({
                 'currency': currency.code,
                 'currency_name': currency.name,
-                'symbol': currency.symbol,
                 'count': row['count'],
                 'total_amount': float(total_original),
                 'total_charge': float(total_charge),
@@ -492,16 +492,43 @@ def country_list(request):
 
 @login_required(login_url='admin_login')
 def add_country(request):
+    """Single combined screen for adding a Country + its Currency + its
+    Charge Rule together (replaces the old separate add_currency /
+    add_charge_rule pages)."""
     if request.method == 'POST':
-        form = CountryForm(request.POST)
+        form = AddCountryCurrencyChargeForm(request.POST)
         if form.is_valid():
-            country = form.save(commit=False)
-            country.created_by = request.user
-            country.save()
-            messages.success(request, 'Country added successfully')
-            return redirect('country_list')
+            data = form.cleaned_data
+            try:
+                with db_transaction.atomic():
+                    country = data['country']
+                    if not country:
+                        country = Country.objects.create(
+                            name=data['new_country_name'],
+                            code=data['currency_code'],
+                            created_by=request.user,
+                        )
+
+                    currency = Currency.objects.create(
+                        country=country,
+                        name=data['currency_name'].strip(),
+                        code=data['currency_code'],
+                    )
+
+                    ChargeRule.objects.update_or_create(
+                        country=country,
+                        currency=currency,
+                        defaults={
+                            'charge_percentage': data['charge_percentage'],
+                            'updated_by': request.user,
+                        },
+                    )
+                messages.success(request, 'Country, currency and charge rule added successfully')
+                return redirect('country_list')
+            except IntegrityError:
+                messages.error(request, 'That country/currency combination already exists.')
     else:
-        form = CountryForm()
+        form = AddCountryCurrencyChargeForm()
     return render(request, 'country/add.html', {'form': form})
 
 @login_required(login_url='admin_login')
@@ -532,19 +559,6 @@ def delete_country(request, pk):
 def currency_list(request):
     currencies = Currency.objects.select_related('country').all()
     return render(request, 'currency/list.html', {'currencies': currencies})
-
-@login_required(login_url='admin_login')
-
-def add_currency(request):
-    if request.method == 'POST':
-        form = CurrencyForm(request.POST)
-        if form.is_valid():
-            form.save()
-            messages.success(request, 'Currency added successfully')
-            return redirect('currency_list')
-    else:
-        form = CurrencyForm()
-    return render(request, 'currency/add.html', {'form': form})
 
 @login_required(login_url='admin_login')
 
@@ -579,21 +593,6 @@ def get_currencies(request, country_id):
 def charge_rule_list(request):
     rules = ChargeRule.objects.select_related('country', 'currency').all()
     return render(request, 'charge_rule/list.html', {'rules': rules})
-
-@login_required(login_url='admin_login')
-
-def add_charge_rule(request):
-    if request.method == 'POST':
-        form = ChargeRuleForm(request.POST)
-        if form.is_valid():
-            charge = form.save(commit=False)
-            charge.updated_by = request.user
-            charge.save()
-            messages.success(request, 'Charge rule added successfully')
-            return redirect('charge_rule_list')
-    else:
-        form = ChargeRuleForm()
-    return render(request, 'charge_rule/add.html', {'form': form})
 
 @login_required(login_url='admin_login')
 

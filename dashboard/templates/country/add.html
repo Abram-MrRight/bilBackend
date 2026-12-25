@@ -1,10 +1,63 @@
 {% extends 'dashboard/base.html' %}
 {% block content %}
-<h2>Add Country</h2>
+<h2>Add Country / Currency / Charge Rule</h2>
+<p class="text-muted">Creates a country (or attaches to an existing one), its currency, and its charge rule in one step.</p>
+
 <form method="POST">
     {% csrf_token %}
-    {{ form.as_p }}
+
+    <div class="mb-3">
+        <label for="id_country" class="form-label">Country</label>
+        {{ form.country }}
+        {{ form.country.errors }}
+    </div>
+
+    <div class="mb-3" id="new_country_wrapper">
+        <label for="id_new_country_name" class="form-label">{{ form.new_country_name.label }}</label>
+        {{ form.new_country_name }}
+        {{ form.new_country_name.errors }}
+    </div>
+
+    <div class="mb-3">
+        <label for="{{ form.currency_name.id_for_label }}" class="form-label">{{ form.currency_name.label }}</label>
+        {{ form.currency_name }}
+        {{ form.currency_name.errors }}
+    </div>
+
+    <div class="mb-3">
+        <label for="{{ form.currency_code.id_for_label }}" class="form-label">{{ form.currency_code.label }}</label>
+        {{ form.currency_code }}
+        {{ form.currency_code.errors }}
+    </div>
+
+    <div class="mb-3">
+        <label for="{{ form.charge_percentage.id_for_label }}" class="form-label">{{ form.charge_percentage.label }}</label>
+        {{ form.charge_percentage }}
+        {{ form.charge_percentage.errors }}
+    </div>
+
+    {{ form.non_field_errors }}
+
     <button type="submit" class="btn btn-success">Save</button>
     <a href="{% url 'country_list' %}" class="btn btn-secondary">Cancel</a>
 </form>
+
+<script>
+document.addEventListener("DOMContentLoaded", function () {
+    const countrySelect = document.getElementById("id_country");
+    const newCountryWrapper = document.getElementById("new_country_wrapper");
+    const newCountryInput = document.getElementById("id_new_country_name");
+
+    function toggleNewCountry() {
+        const addingNew = !countrySelect.value;
+        newCountryWrapper.style.display = addingNew ? "block" : "none";
+        if (!addingNew) {
+            newCountryInput.value = "";
+        }
+    }
+
+    countrySelect.addEventListener("change", toggleNewCountry);
+    toggleNewCountry();
+});
+</script>
 {% endblock %}
