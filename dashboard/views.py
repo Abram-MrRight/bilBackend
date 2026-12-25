@@ -37,6 +37,7 @@ import io
 from django.http import JsonResponse, HttpResponse
 from django.shortcuts import render
 from django.db.models import Q
+from django.templatetags.static import static
 from openpyxl import Workbook  # for Excel
 from reportlab.pdfgen import canvas  # for PDF
 
@@ -1863,3 +1864,51 @@ def announcement_delete(request, pk):
         messages.success(request, 'Announcement deleted successfully.')
         return redirect('announcement_list')
     return render(request, 'announcements/announcement_confirm_delete.html', {'announcement': announcement})
+
+
+# PWA (installable web dashboard)
+def pwa_manifest(request):
+    manifest = {
+        "name": "Bior Investments LTD Admin",
+        "short_name": "Bior Admin",
+        "description": "Admin dashboard for Bior Investments LTD / BilSend",
+        "start_url": "/dashboard/login/",
+        "scope": "/dashboard/",
+        "display": "standalone",
+        "background_color": "#07221f",
+        "theme_color": "#00897b",
+        "icons": [
+            {"src": static("dashboard/images/pwa/icon-192.png"), "sizes": "192x192", "type": "image/png", "purpose": "any"},
+            {"src": static("dashboard/images/pwa/icon-512.png"), "sizes": "512x512", "type": "image/png", "purpose": "any"},
+            {"src": static("dashboard/images/pwa/icon-512-maskable.png"), "sizes": "512x512", "type": "image/png", "purpose": "maskable"},
+        ],
+    }
+    return JsonResponse(manifest, content_type="application/manifest+json")
+
+
+# Served from /dashboard/service-worker.js (not from /static/) so its
+# default scope is /dashboard/ -- a service worker can only control pages
+# at or below the path it's served from, and the app lives entirely under
+# /dashboard/. No real offline support is needed here (every page is a
+# dynamic, auth-gated admin view); this exists purely so Chrome/Android
+# will recognize the dashboard as installable.
+_SERVICE_WORKER_JS = """
+const CACHE_NAME = 'bior-dashboard-v1';
+
+self.addEventListener('install', () => {
+  self.skipWaiting();
+});
+
+self.addEventListener('activate', (event) => {
+  event.waitUntil(self.clients.claim());
+});
+
+self.addEventListener('fetch', (event) => {
+  event.respondWith(
+    fetch(event.request).catch(() => caches.match(event.request))
+  );
+});
+""".strip()
+
+def service_worker(request):
+    return HttpResponse(_SERVICE_WORKER_JS, content_type="application/javascript")

@@ -83,4 +83,8 @@ urlpatterns = [
     path('announcements/add/', views.announcement_create, name='announcement_create'),
     path('announcements/<int:pk>/edit/', views.announcement_update, name='announcement_update'),
     path('announcements/<int:pk>/delete/', views.announcement_delete, name='announcement_delete'),
+
+    # PWA
+    path('manifest.json', views.pwa_manifest, name='pwa_manifest'),
+    path('service-worker.js', views.service_worker, name='service_worker'),
 ]

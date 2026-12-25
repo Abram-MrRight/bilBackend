@@ -15,6 +15,13 @@
     <link rel="stylesheet" href="{% static 'dashboard/css/login.css' %}">
     {% if turnstile_site_key %}<script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>{% endif %}
 
+    <!-- PWA -->
+    <link rel="manifest" href="{% url 'pwa_manifest' %}">
+    <meta name="theme-color" content="#00897b">
+    <link rel="apple-touch-icon" href="{% static 'dashboard/images/pwa/apple-touch-icon.png' %}">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="apple-mobile-web-app-title" content="Bior Admin">
 </head>
 <body>
     <!-- Sliding background photos — add another .bg-slide here (with its own
@@ -115,6 +122,12 @@
                 passwordInput.type = 'password';
                 toggleButton.textContent = '👁';
             }
+        }
+
+        if ('serviceWorker' in navigator) {
+            window.addEventListener('load', function () {
+                navigator.serviceWorker.register("{% url 'service_worker' %}");
+            });
         }
     </script>
 </body>
