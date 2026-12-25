@@ -3,7 +3,7 @@ name: Deploy bilBackend to Server
 on:
   push:
     branches:
-      - production
+      - develop
 
 jobs:
   build:
@@ -103,7 +103,7 @@ jobs:
               # resetting to origin/develop — a different, stale branch — so
               # every "successful" deploy was actually serving old code
               # regardless of what was pushed here.
-              git reset --hard origin/production
+              git reset --hard origin/develop
             fi
 
             # Virtual environment

@@ -129,20 +129,10 @@
                 </a>
 
                 <!-- Settings -->
-                <a href="{% url 'country_list' %}" 
-                class="nav-link {% if 'country' in request.resolver_match.url_name %}active{% endif %}"
+                <a href="{% url 'country_list' %}"
+                class="nav-link {% if 'country' in request.resolver_match.url_name or 'currency' in request.resolver_match.url_name or 'charge_rule' in request.resolver_match.url_name %}active{% endif %}"
                 data-url-name="country">
                     Countries
-                </a>
-                <a href="{% url 'currency_list' %}" 
-                class="nav-link {% if 'currency' in request.resolver_match.url_name %}active{% endif %}"
-                data-url-name="currency">
-                    Currencies
-                </a>
-                <a href="{% url 'charge_rule_list' %}" 
-                class="nav-link {% if 'charge_rule' in request.resolver_match.url_name %}active{% endif %}"
-                data-url-name="charge_rule">
-                    Charge Rules
                 </a>
 
                 <!-- Exchange Rate -->

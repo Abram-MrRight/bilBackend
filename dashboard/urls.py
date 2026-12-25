@@ -49,15 +49,11 @@ urlpatterns = [
     path('countries/delete/<int:pk>/', views.delete_country, name='delete_country'),
 
     # currencies
-    path('currencies/', views.currency_list, name='currency_list'),
     path('currencies/edit/<int:pk>/', views.edit_currency, name='edit_currency'),
     path('currencies/delete/<int:pk>/', views.delete_currency, name='delete_currency'),
     path('get-currencies/<int:country_id>/', views.get_currencies, name='get_currencies'),
 
-
-
     # charge rules
-    path('charge-rules/', views.charge_rule_list, name='charge_rule_list'),
     path('charge-rules/edit/<int:pk>/', views.edit_charge_rule, name='edit_charge_rule'),
     path('charge-rules/delete/<int:pk>/', views.delete_charge_rule, name='delete_charge_rule'),
 

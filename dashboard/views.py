@@ -30,7 +30,7 @@ from api.utils import convert_currency, generate_otp_code
 from django.core.mail import send_mail
 
 logger = logging.getLogger(__name__)
-from dashboard.forms import AddCountryCurrencyChargeForm, AgentForm, AnnouncementForm, ChargeRuleForm, CompanyInfoForm, CountryForm, CurrencyForm, ProfileForm, UploadProofStepForm, UserDetailForm, UserEditForm, UserRegistrationForm, WhatsAppContactForm
+from dashboard.forms import COMMON_CURRENCIES, AddCountryCurrencyChargeForm, AgentForm, AnnouncementForm, ChargeRuleForm, CompanyInfoForm, CountryForm, CurrencyForm, ProfileForm, UploadProofStepForm, UserDetailForm, UserEditForm, UserRegistrationForm, WhatsAppContactForm
 # views.py
 import datetime
 import io
@@ -487,8 +487,16 @@ def currency_management(request):
 
 @login_required(login_url='admin_login')
 def country_list(request):
-    countries = Country.objects.all()
-    return render(request, 'country/list.html', {'countries': countries})
+    """Combined Country/Currency/Charge Rule listing (one tab instead of
+    three) — one row per currency, with its charge rule alongside it."""
+    currencies = Currency.objects.select_related('country').order_by('country__name')
+    rules_by_currency_id = {r.currency_id: r for r in ChargeRule.objects.all()}
+
+    rows = [
+        {'country': currency.country, 'currency': currency, 'rule': rules_by_currency_id.get(currency.id)}
+        for currency in currencies
+    ]
+    return render(request, 'country/list.html', {'rows': rows})
 
 @login_required(login_url='admin_login')
 def add_country(request):
@@ -529,7 +537,7 @@ def add_country(request):
                 messages.error(request, 'That country/currency combination already exists.')
     else:
         form = AddCountryCurrencyChargeForm()
-    return render(request, 'country/add.html', {'form': form})
+    return render(request, 'country/add.html', {'form': form, 'known_currencies': COMMON_CURRENCIES})
 
 @login_required(login_url='admin_login')
 
@@ -553,13 +561,7 @@ def delete_country(request, pk):
     messages.success(request, 'Country deleted successfully')
     return redirect('country_list')
 
-#  CURRENCY VIEWS 
-@login_required(login_url='admin_login')
-
-def currency_list(request):
-    currencies = Currency.objects.select_related('country').all()
-    return render(request, 'currency/list.html', {'currencies': currencies})
-
+#  CURRENCY VIEWS
 @login_required(login_url='admin_login')
 
 def edit_currency(request, pk):
@@ -569,7 +571,7 @@ def edit_currency(request, pk):
         if form.is_valid():
             form.save()
             messages.success(request, 'Currency updated successfully')
-            return redirect('currency_list')
+            return redirect('country_list')
     else:
         form = CurrencyForm(instance=currency)
     return render(request, 'currency/edit.html', {'form': form})
@@ -580,7 +582,7 @@ def delete_currency(request, pk):
     currency = get_object_or_404(Currency, pk=pk)
     currency.delete()
     messages.success(request, 'Currency deleted successfully')
-    return redirect('currency_list')
+    return redirect('country_list')
 
 def get_currencies(request, country_id):
     currencies = Currency.objects.filter(country_id=country_id)
@@ -588,12 +590,7 @@ def get_currencies(request, country_id):
     return JsonResponse(data, safe=False)
 
 
-#  CHARGERULE VIEWS 
-@login_required(login_url='admin_login')
-def charge_rule_list(request):
-    rules = ChargeRule.objects.select_related('country', 'currency').all()
-    return render(request, 'charge_rule/list.html', {'rules': rules})
-
+#  CHARGERULE VIEWS
 @login_required(login_url='admin_login')
 
 def edit_charge_rule(request, pk):
@@ -605,7 +602,7 @@ def edit_charge_rule(request, pk):
             charge.updated_by = request.user
             charge.save()
             messages.success(request, 'Charge rule updated successfully')
-            return redirect('charge_rule_list')
+            return redirect('country_list')
     else:
         form = ChargeRuleForm(instance=charge)
     return render(request, 'charge_rule/edit.html', {'form': form})
@@ -616,7 +613,7 @@ def delete_charge_rule(request, pk):
     charge = get_object_or_404(ChargeRule, pk=pk)
     charge.delete()
     messages.success(request, 'Charge rule deleted successfully')
-    return redirect('charge_rule_list')
+    return redirect('country_list')
 
 def exchange_rate_add(request):
     currencies = Currency.objects.all()

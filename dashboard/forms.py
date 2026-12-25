@@ -4,6 +4,35 @@ from django.contrib.auth.models import User
 from api.models import Agent, Announcement, ChargeRule, CompanyInfo, Country, Currency, UploadProofStep, User, WhatsAppContact
 from django.contrib.auth.forms import UserCreationForm, UserChangeForm
 
+# Common ISO 4217 currencies, used to auto-fill the currency code from the
+# name so admins don't have to know/type it themselves. Not exhaustive —
+# anything not listed here falls back to asking for the code directly.
+COMMON_CURRENCIES = {
+    "ugandan shilling": "UGX",
+    "us dollar": "USD",
+    "kenyan shilling": "KES",
+    "tanzanian shilling": "TZS",
+    "rwandan franc": "RWF",
+    "burundian franc": "BIF",
+    "south sudanese pound": "SSP",
+    "ethiopian birr": "ETB",
+    "somali shilling": "SOS",
+    "nigerian naira": "NGN",
+    "ghanaian cedi": "GHS",
+    "south african rand": "ZAR",
+    "egyptian pound": "EGP",
+    "british pound": "GBP",
+    "euro": "EUR",
+    "canadian dollar": "CAD",
+    "australian dollar": "AUD",
+    "indian rupee": "INR",
+    "chinese yuan": "CNY",
+    "uae dirham": "AED",
+    "saudi riyal": "SAR",
+    "swiss franc": "CHF",
+    "japanese yen": "JPY",
+}
+
 
 class CountryForm(forms.ModelForm):
     class Meta:
@@ -71,13 +100,23 @@ class AddCountryCurrencyChargeForm(forms.Form):
         widget=forms.TextInput(attrs={'class': 'form-control', 'id': 'id_new_country_name', 'placeholder': 'e.g. Uganda'})
     )
     currency_name = forms.CharField(
-        label="Currency name",
-        widget=forms.TextInput(attrs={'class': 'form-control', 'placeholder': 'e.g. Ugandan Shilling'})
+        label="Currency",
+        widget=forms.TextInput(attrs={
+            'class': 'form-control',
+            'placeholder': 'e.g. Ugandan Shilling',
+            'list': 'known_currencies',
+            'id': 'id_currency_name',
+        })
     )
+    # Not required at the HTML/form level: it's auto-filled from
+    # currency_name via COMMON_CURRENCIES (see clean()) whenever the typed
+    # name is recognized, and only needs to be shown/typed manually for a
+    # currency this app hasn't seen before.
     currency_code = forms.CharField(
         max_length=10,
+        required=False,
         label="Currency code",
-        widget=forms.TextInput(attrs={'class': 'form-control', 'placeholder': 'e.g. UGX'})
+        widget=forms.TextInput(attrs={'class': 'form-control', 'placeholder': 'e.g. UGX', 'id': 'id_currency_code'})
     )
     charge_percentage = forms.DecimalField(
         max_digits=5,
@@ -86,6 +125,9 @@ class AddCountryCurrencyChargeForm(forms.Form):
         label="Charge percentage",
         widget=forms.NumberInput(attrs={'class': 'form-control'})
     )
+
+    def clean_currency_name(self):
+        return self.cleaned_data['currency_name'].strip()
 
     def clean_currency_code(self):
         return self.cleaned_data['currency_code'].strip().upper()
@@ -104,11 +146,19 @@ class AddCountryCurrencyChargeForm(forms.Form):
         if new_country_name and Country.objects.filter(name__iexact=new_country_name).exists():
             raise forms.ValidationError(f'A country named "{new_country_name}" already exists.')
 
-        currency_code = cleaned.get('currency_code')
-        if country and currency_code and Currency.objects.filter(country=country, code__iexact=currency_code).exists():
+        currency_name = cleaned.get('currency_name') or ''
+        currency_code = cleaned.get('currency_code') or ''
+        if not currency_code:
+            currency_code = COMMON_CURRENCIES.get(currency_name.lower(), '')
+            if not currency_code:
+                self.add_error('currency_code', f'"{currency_name}" isn\'t a currency we recognize automatically — enter its code (e.g. USD, UGX).')
+                return cleaned
+            cleaned['currency_code'] = currency_code
+
+        if country and Currency.objects.filter(country=country, code__iexact=currency_code).exists():
             raise forms.ValidationError(f'{country} already has a currency with code "{currency_code}".')
 
-        if not country and currency_code and Country.objects.filter(code__iexact=currency_code).exists():
+        if not country and Country.objects.filter(code__iexact=currency_code).exists():
             raise forms.ValidationError(f'Currency code "{currency_code}" is already used by another country.')
 
         return cleaned
